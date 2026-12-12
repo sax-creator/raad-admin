@@ -228,16 +228,68 @@ function readLeadForm(root) {
 }
 
 /* ---------- active board ---------- */
+const STAGE_COL = { new: '#ee6c4d', enquiry: '#8f9bb3', sourcing: '#6f8fd8', quoted: '#8a6fd8', negotiating: '#d88a3f', finance: '#2f9aa8', ordered: '#4aa36a', in_transit: '#3d7f9c', handover: '#1f8a4c' };
+const ageDays = d => Math.max(0, Math.floor((Date.now() - new Date(d)) / 864e5));
+const initials = l => String(l.name || l.company || l.email || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+
 async function viewActive(v) {
-  const r = await sb.from('leads').select('id,created_at,name,company,vehicle_interest,status,stage,value,next_action,next_action_date,unread').in('status', ['new', 'active']).order('created_at', { ascending: true });
+  const r = await sb.from('leads').select('id,created_at,updated_at,name,company,email,vehicle_interest,status,stage,value,wants_finance,next_action,next_action_date,unread').in('status', ['new', 'active']).order('created_at', { ascending: true });
   if (r.error) throw r.error;
+  const L = r.data;
   const cols = [['new', 'New']].concat(STAGES);
-  const card = l => '<a class="lcard" href="#/lead/' + l.id + '"><b>' + esc(l.name || 'Unknown') + '</b>' + (l.unread ? ' <span class="pill reply">reply</span>' : '') + (l.company ? '<span class="muted small">' + esc(l.company) + '</span><br>' : '') + '<span class="small">' + esc(l.vehicle_interest || '') + '</span>' + (l.value ? '<br><span class="small">' + gbp(l.value) + '</span>' : '') + (l.next_action ? '<br><span class="small ' + (isDue(l) ? 'due' : 'muted') + '">' + esc(l.next_action) + (l.next_action_date ? ' · ' + fmtDate(l.next_action_date) : '') + '</span>' : '') + '</a>';
-  v.innerHTML = '<div class="top"><h1>Active</h1><span class="muted">' + r.data.length + ' being worked on</span></div><div class="board">' +
-    cols.map(c => {
-      const items = r.data.filter(l => c[0] === 'new' ? l.status === 'new' : (l.status === 'active' && l.stage === c[0]));
-      return '<div class="col"><h3>' + c[1] + '<span>' + items.length + '</span></h3>' + items.map(card).join('') + '</div>';
-    }).join('') + '</div>';
+  const colOf = l => l.status === 'new' ? 'new' : l.stage;
+  const total = L.reduce((t, l) => t + (Number(l.value) || 0), 0);
+  const dueN = L.filter(isDue).length;
+
+  const card = l => {
+    const due = isDue(l);
+    return '<a class="lcard" draggable="true" data-id="' + l.id + '" href="#/lead/' + l.id + '">' +
+      '<div class="lc-top"><span class="av">' + esc(initials(l)) + '</span><div class="lc-who"><b>' + esc(l.name || l.email || 'Unknown') + '</b>' + (l.company ? '<span>' + esc(l.company) + '</span>' : '') + '</div>' + (l.unread ? '<span class="dot" title="New reply"></span>' : '') + '</div>' +
+      (l.vehicle_interest ? '<div class="lc-veh">' + esc(l.vehicle_interest) + '</div>' : '') +
+      '<div class="lc-chips">' + (l.value ? '<span class="chip val">' + gbp(l.value) + '</span>' : '') + (l.wants_finance ? '<span class="chip">Finance</span>' : '') +
+      (l.next_action ? '<span class="chip ' + (due ? 'due' : '') + '">' + esc(l.next_action) + (l.next_action_date ? ' · ' + fmtDate(l.next_action_date) : '') + '</span>' : '') + '</div>' +
+      '<div class="lc-age">' + (ageDays(l.created_at) === 0 ? 'Today' : ageDays(l.created_at) + 'd old') + '</div></a>';
+  };
+
+  v.innerHTML = '<div class="top"><h1>Active</h1><div class="bsum"><span><b>' + L.length + '</b> in play</span><span><b>' + gbp(total) + '</b> pipeline</span>' + (dueN ? '<span class="due"><b>' + dueN + '</b> need action</span>' : '') + '</div></div>' +
+    '<div class="row" style="margin-bottom:12px;max-width:420px"><input id="bq" placeholder="Filter cards…"></div>' +
+    '<div class="board">' + cols.map(c => {
+      const items = L.filter(l => colOf(l) === c[0]);
+      const sum = items.reduce((t, l) => t + (Number(l.value) || 0), 0);
+      return '<div class="col" data-col="' + c[0] + '" style="--c:' + (STAGE_COL[c[0]] || '#999') + '"><h3><span class="cd"></span>' + c[1] + '<span class="cn">' + items.length + '</span></h3>' + (sum ? '<div class="csum">' + gbp(sum) + '</div>' : '') + '<div class="cards">' + items.map(card).join('') + '</div><div class="ph">Drop here</div></div>';
+    }).join('') + '</div>' +
+    '<div class="closebar" id="closebar"><div class="cz won" data-close="won">Drop here: <b>Won</b></div><div class="cz lost" data-close="lost">Drop here: <b>Lost</b></div></div>';
+
+  $('#bq', v).addEventListener('input', e => {
+    const q = e.target.value.toLowerCase().trim();
+    $$('.lcard', v).forEach(c => { c.style.display = !q || c.textContent.toLowerCase().includes(q) ? '' : 'none'; });
+  });
+
+  let dragId = null;
+  const bar = $('#closebar', v);
+  $$('.lcard', v).forEach(c => {
+    c.addEventListener('dragstart', e => { dragId = c.dataset.id; e.dataTransfer.setData('text/plain', dragId); e.dataTransfer.effectAllowed = 'move'; setTimeout(() => { c.classList.add('dragging'); bar.classList.add('show'); }, 0); });
+    c.addEventListener('dragend', () => { dragId = null; c.classList.remove('dragging'); bar.classList.remove('show'); $$('.over', v).forEach(x => x.classList.remove('over')); });
+  });
+  const hover = (el, on) => el.classList.toggle('over', on);
+  [].concat($$('.col', v), $$('.cz', v)).forEach(z => {
+    z.addEventListener('dragover', e => { if (dragId) { e.preventDefault(); hover(z, true); } });
+    z.addEventListener('dragleave', e => { if (!z.contains(e.relatedTarget)) hover(z, false); });
+    z.addEventListener('drop', async e => {
+      e.preventDefault(); hover(z, false);
+      const id = dragId || e.dataTransfer.getData('text/plain'); const lead = L.find(l => l.id === id); if (!lead) return;
+      if (z.dataset.close) return closeLeadModal(lead, z.dataset.close, () => route());
+      const to = z.dataset.col; if (colOf(lead) === to) return;
+      try {
+        const upd = to === 'new' ? { status: 'new', stage: 'enquiry' } : { status: 'active', stage: to };
+        const u = await sb.from('leads').update(upd).eq('id', id); if (u.error) throw u.error;
+        const ins = await sb.from('activities').insert({ lead_id: id, type: 'status', subject: to === 'new' ? 'Moved back to New' : 'Stage: ' + stageName(to) });
+        if (ins.error) throw ins.error;
+        toast('Moved to ' + (cols.find(c => c[0] === to) || [0, to])[1]);
+        route();
+      } catch (err) { fail(err, 'Could not move'); route(); }
+    });
+  });
 }
 
 /* ---------- unmatched inbox ---------- */
