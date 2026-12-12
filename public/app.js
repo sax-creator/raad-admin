@@ -101,7 +101,7 @@ async function boot() {
 }
 
 /* ---------- shell and router ---------- */
-const NAV = [['', 'Dashboard'], ['active', 'Active'], ['leads', 'All leads'], ['unmatched', 'Unmatched'], ['partners', 'Partners'], ['templates', 'Templates'], ['settings', 'Settings']];
+const NAV = [['', 'Dashboard'], ['active', 'Pipeline'], ['leads', 'All leads'], ['unmatched', 'Unmatched'], ['partners', 'Partners'], ['templates', 'Templates'], ['settings', 'Settings']];
 function renderShell() {
   app.innerHTML = '<div class="shell"><aside class="side"><div class="brand">Cockpit<span>.</span></div>' +
     NAV.map(n => '<a href="#/' + n[0] + '" data-nav="' + n[0] + '">' + n[1] + (n[0] === 'active' ? ' <span class="badge" id="navActive" hidden></span>' : '') + (n[0] === 'unmatched' ? ' <span class="badge" id="navUnm" hidden></span>' : '') + '</a>').join('') +
@@ -167,11 +167,11 @@ async function viewDashboard(v) {
   const reasons = {};
   lost.forEach(l => { const k = l.closed_reason || 'No reason given'; reasons[k] = (reasons[k] || 0) + 1; });
   v.innerHTML = '<div class="top"><h1>Dashboard</h1></div>' +
-    '<div class="grid4"><div class="stat"><b>' + nw.length + '</b><span>New, not picked up</span></div><div class="stat"><b>' + act.length + '</b><span>Active</span></div><div class="stat"><b>' + gbp(pipeline) + '</b><span>Active pipeline (ex VAT)</span></div><div class="stat"><b>' + won30.length + '</b><span>Won in last 30 days</span></div><div class="stat"><b>' + rate + '</b><span>Win rate (' + won.length + ' won, ' + lost.length + ' lost)</span></div></div>' +
+    '<div class="grid4"><div class="stat"><b>' + nw.length + '</b><span>New, not picked up</span></div><div class="stat"><b>' + act.length + '</b><span>In pipeline</span></div><div class="stat"><b>' + gbp(pipeline) + '</b><span>Pipeline value (ex VAT)</span></div><div class="stat"><b>' + won30.length + '</b><span>Won in last 30 days</span></div><div class="stat"><b>' + rate + '</b><span>Win rate (' + won.length + ' won, ' + lost.length + ' lost)</span></div></div>' +
     (L.filter(l => l.unread).length ? '<div class="card"><h2>New replies</h2>' + leadTable(L.filter(l => l.unread)) + '</div>' : '') +
     (due.length ? '<div class="card"><h2>Needs action</h2>' + leadTable(due) + '</div>' : '') +
     '<div class="card"><h2>New leads</h2>' + leadTable(nw) + '</div>' +
-    '<div class="card"><h2>Recently active</h2>' + leadTable(act.slice(0, 8)) + '</div><div class="card" style="max-width:520px"><h2>Why we lose</h2>' +
+    '<div class="card"><h2>Recently in pipeline</h2>' + leadTable(act.slice(0, 8)) + '</div><div class="card" style="max-width:520px"><h2>Why we lose</h2>' +
     (lost.length ? '<table><tbody>' + Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(e => '<tr><td>' + esc(e[0]) + '</td><td>' + e[1] + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">No lost leads yet.</div>') + '</div>';
   bindRows(v);
 }
@@ -182,7 +182,7 @@ async function viewLeads(v) {
   if (r.error) throw r.error;
   const L = r.data;
   v.innerHTML = '<div class="top"><h1>All leads <span class="muted small" id="cnt"></span></h1><button class="btn pri" id="addLead" type="button">Add lead</button></div>' +
-    '<div class="row" style="margin-bottom:14px"><input id="q" placeholder="Search name, company, email, vehicle…"><select id="sf"><option value="">All statuses</option><option value="new">New</option><option value="active">Active</option><option value="won">Won</option><option value="lost">Lost</option></select></div><div id="tbl"></div>';
+    '<div class="row" style="margin-bottom:14px"><input id="q" placeholder="Search name, company, email, vehicle…"><select id="sf"><option value="">All statuses</option><option value="new">New</option><option value="active">In pipeline</option><option value="won">Won</option><option value="lost">Lost</option></select></div><div id="tbl"></div>';
   const draw = () => {
     const q = $('#q').value.toLowerCase().trim(), s = $('#sf').value;
     const rows = L.filter(l => (!s || l.status === s) && (!q || [l.name, l.company, l.email, l.phone, l.vehicle_interest].join(' ').toLowerCase().includes(q)));
@@ -227,7 +227,7 @@ function readLeadForm(root) {
   };
 }
 
-/* ---------- active board ---------- */
+/* ---------- pipeline board ---------- */
 const STAGE_COL = { new: '#ee6c4d', enquiry: '#8f9bb3', sourcing: '#6f8fd8', quoted: '#8a6fd8', negotiating: '#d88a3f', finance: '#2f9aa8', ordered: '#4aa36a', in_transit: '#3d7f9c', handover: '#1f8a4c' };
 const ageDays = d => Math.max(0, Math.floor((Date.now() - new Date(d)) / 864e5));
 const initials = l => String(l.name || l.company || l.email || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('').toUpperCase();
@@ -251,7 +251,7 @@ async function viewActive(v) {
       '<div class="lc-age">' + (ageDays(l.created_at) === 0 ? 'Today' : ageDays(l.created_at) + 'd old') + '</div></a>';
   };
 
-  v.innerHTML = '<div class="top"><h1>Active</h1><div class="bsum"><span><b>' + L.length + '</b> in play</span><span><b>' + gbp(total) + '</b> pipeline</span>' + (dueN ? '<span class="due"><b>' + dueN + '</b> need action</span>' : '') + '</div></div>' +
+  v.innerHTML = '<div class="top"><h1>Pipeline</h1><div class="bsum"><span><b>' + L.length + '</b> in play</span><span><b>' + gbp(total) + '</b> pipeline</span>' + (dueN ? '<span class="due"><b>' + dueN + '</b> need action</span>' : '') + '</div></div>' +
     '<div class="row" style="margin-bottom:12px;max-width:420px"><input id="bq" placeholder="Filter cards…"></div>' +
     '<div class="board">' + cols.map(c => {
       const items = L.filter(l => colOf(l) === c[0]);

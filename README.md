@@ -1,14 +1,14 @@
 # RAAD Cockpit
 
-A private admin panel for RAAD Vans: every lead ever, an Active board, won/lost with reasons, email from the panel,
+A private admin panel for RAAD Vans: every lead ever, a Pipeline board, won/lost with reasons, email from the panel,
 price requests to partners, and PDF quotes. Plain HTML/JS front end plus two small serverless functions. No build step,
 no npm packages.
 
 ## What it does
 
 - **Leads** arrive from the website form (`/api/enquiry`) or are added by hand. Nothing is ever deleted.
-- **New** leads are ones nobody has picked up. **Start working**, change stage, or send an email and they move to **Active**.
-- **Active** board: New, Enquiry, Sourcing, Quoted, Negotiating, Finance, Ordered, In transit, Handover.
+- **New** leads are ones nobody has picked up. **Start working**, change stage, or send an email and they move into the **Pipeline**.
+- **Pipeline** board: New, Enquiry, Sourcing, Quoted, Negotiating, Finance, Ordered, In transit, Handover.
 - **Won / lost** with a reason (the lost reasons list is editable in Settings). The dashboard shows win rate and why you lose.
 - **Email** from sales@raadvans.com through Resend, from templates with merge fields, logged on the lead's timeline.
 - **Partner price requests**: pick a template and partners, each partner gets their own email (customer details are never
