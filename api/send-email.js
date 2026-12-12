@@ -30,7 +30,7 @@ module.exports = async (req, res) => {
     if (leadOk && replyDomain) {
       let code = String(d.lead_id).toLowerCase();               // long form works too, if the short ref is not set up yet
       try { const l = await db('leads?select=ref&id=eq.' + code); if (l && l[0] && l[0].ref) code = l[0].ref; } catch (e) { /* migration not run yet */ }
-      replyTo = 'RAAD Vans <lead-' + code + '@' + replyDomain + '>';
+      replyTo = 'RAAD Vans <' + (d.kind === 'partner_request' ? 'partner' : 'lead') + '-' + code + '@' + replyDomain + '>';
     }
     const sent = await sendMail({ to, cc, subject, text, attachments, replyTo });
 

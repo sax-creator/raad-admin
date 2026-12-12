@@ -85,12 +85,14 @@ async function handle(event, deps) {
   // which lead? 1) the per-lead reply address  2) same sender email as a known lead
   const addrs = [].concat(d.to || [], d.cc || [], d.received_for || [], mail.to || []).join(' ').toLowerCase();
   let leadId = null;
-  const m = addrs.match(new RegExp('lead-(' + UUID + ')@'));      // older long form
+  const kindM = addrs.match(/\b(lead|partner)-[0-9a-f-]{6,36}@/);
+  let channel = kindM && kindM[1] === 'partner' ? 'partner' : 'customer';
+  const m = addrs.match(new RegExp('(?:lead|partner)-(' + UUID + ')@'));      // older long form
   if (m) {
     const l = await D.db('leads?select=id&id=eq.' + m[1]);
     if (l && l.length) leadId = l[0].id;
   }
-  const sm = !leadId && addrs.match(/lead-([0-9a-f]{6})@/);       // short reference
+  const sm = !leadId && addrs.match(/(?:lead|partner)-([0-9a-f]{6})@/);       // short reference
   if (sm) {
     const l = await D.db('leads?select=id&ref=eq.' + sm[1]);
     if (l && l.length) leadId = l[0].id;
@@ -100,15 +102,22 @@ async function handle(event, deps) {
     if (l && l.length) leadId = l[0].id;
   }
 
+  // is the sender one of your partners? (covers partners who reply from another address on the thread)
+  let partnerId = null;
+  if (from.email) {
+    const pr = await D.db('partners?select=id&email=ilike.' + encodeURIComponent(from.email.replace(/([\\_%])/g, '\\$1')) + '&limit=1');
+    if (pr && pr.length) { partnerId = pr[0].id; channel = 'partner'; }
+  }
+
   const adminUrl = (D.env.ADMIN_URL || '').replace(/\/$/, '');
   let forwardSubject, link = '';
   if (leadId) {
     await D.db('activities', { method: 'POST', prefer: 'return=minimal', body: {
       lead_id: leadId, type: 'email_in', subject, body,
-      meta: { from: from.email, from_name: from.name, email_id: emailId, message_id: d.message_id || null, attachments: files, full_text: fullText.length > body.length ? fullText.slice(0, 20000) : undefined }
+      meta: { channel, partner_id: partnerId, from: from.email, from_name: from.name, email_id: emailId, message_id: d.message_id || null, attachments: files, full_text: fullText.length > body.length ? fullText.slice(0, 20000) : undefined }
     } });
     await D.db('leads?id=eq.' + leadId, { method: 'PATCH', prefer: 'return=minimal', body: { unread: true, last_inbound_at: new Date().toISOString() } });
-    forwardSubject = 'Reply on lead: ' + subject;
+    forwardSubject = (channel === 'partner' ? 'Partner reply: ' : 'Reply on lead: ') + subject;
     link = adminUrl ? adminUrl + '/#/lead/' + leadId : '';
   } else {
     await D.db('inbox', { method: 'POST', prefer: 'return=minimal', body: {

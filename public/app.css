@@ -100,7 +100,7 @@ dialog .x{border:0;background:none;font-size:26px;line-height:1;cursor:pointer;c
 /* timeline */
 .tlbar{display:flex;align-items:center;gap:12px;margin-bottom:14px}.grow{flex:1}
 .linkbtn{background:none;border:0;color:var(--navy);font-size:13px;cursor:pointer;padding:0;text-decoration:underline}
-.tl{display:flex;flex-direction:column;gap:8px}
+.tl,.plist{display:flex;flex-direction:column;gap:8px}
 .ti{border:1px solid var(--line);border-left:4px solid var(--tc,#c9c4b9);border-radius:10px;background:#fff;overflow:hidden}
 .ti.email_out,.ti.partner_request{--tc:var(--navy)}.ti.email_in{--tc:var(--brick);background:#fff8f5}.ti.quote{--tc:#8a6fd8}.ti.status{--tc:var(--ok)}.ti.note{--tc:#d6a521}.ti.enquiry{--tc:#6f8fd8}
 .tis{display:flex;align-items:center;gap:10px;padding:9px 12px;cursor:pointer;list-style:none}

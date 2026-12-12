@@ -326,9 +326,14 @@ async function viewLead(v, id) {
     sb.from('activities').select('*').eq('lead_id', id).order('created_at', { ascending: false }),
     sb.from('quotes').select('*').eq('lead_id', id).order('created_at', { ascending: false })
   ]);
-  const A = acts.data || [], Q = quotes.data || [];
+  const allA = acts.data || [], Q = quotes.data || [];
+  const isPartnerAct = a => a.type === 'partner_request' || (a.type === 'email_in' && a.meta && a.meta.channel === 'partner');
+  const A = allA.filter(a => !isPartnerAct(a)), PA = allA.filter(isPartnerAct);
+  const newestIn = (allA.find(x => x.type === 'email_in') || {}).id;
   const reqs = (lead.partner_requests || []).sort((a, b) => b.created_at.localeCompare(a.created_at));
   const open = lead.status === 'new' || lead.status === 'active';
+  const pnames = {};
+  reqs.forEach(rq => (rq.partner_request_recipients || []).forEach(x => { if (x.partners) { pnames[x.partner_id] = x.partners.name; if (x.partners.email) pnames[x.partners.email.toLowerCase()] = x.partners.name; } }));
 
   const closedBox = !open ? '<div class="help" style="margin-bottom:12px"><b>' + (lead.status === 'won' ? 'Won' : 'Lost') + '</b> on ' + fmtDate(lead.closed_at) + (lead.closed_reason ? ' · ' + esc(lead.closed_reason) : '') + (lead.closed_note ? '<br>' + esc(lead.closed_note) : '') + '</div>' : '';
 
@@ -342,10 +347,11 @@ async function viewLead(v, id) {
     (open ? '<div class="field"><label>Stage</label><select id="stageSel">' + STAGES.map(s => '<option value="' + s[0] + '"' + (lead.stage === s[0] ? ' selected' : '') + '>' + s[1] + '</option>').join('') + '</select></div>' : '') +
     '<div id="lf">' + leadForm(lead) + '</div><button class="btn pri" type="button" id="saveLead">Save details</button></div>' +
     '<div class="card"><h2>Quotes</h2>' + (Q.length ? '<table><thead><tr><th>Number</th><th>Total inc VAT</th><th>Valid until</th><th></th></tr></thead><tbody>' + Q.map(q => '<tr><td>' + esc(q.number) + '<br><span class="muted small">' + fmtDate(q.created_at) + (q.sent_at ? ' · sent ' + fmtDate(q.sent_at) : '') + '</span></td><td>' + gbp(q.total) + '</td><td>' + fmtDate(q.valid_until) + '</td><td style="white-space:nowrap"><button class="btn ghost sm" type="button" data-dl="' + q.id + '">PDF</button> <button class="btn ghost sm" type="button" data-sendq="' + q.id + '">Email</button></td></tr>').join('') + '</tbody></table>' : '<div class="empty">No quotes yet.</div>') + '</div>' +
-    '<div class="card"><h2>Partner prices</h2>' + (reqs.length ? reqs.map(rq => partnerBlock(rq)).join('') : '<div class="empty">No price requests sent yet.</div>') + '</div></div>' +
+    '</div>' +
     '<div><div class="card"><h2>Timeline</h2><div class="field"><textarea id="noteText" placeholder="Add a note, e.g. phone call summary…" style="min-height:64px"></textarea></div><div class="tlbar"><button class="btn ghost sm" type="button" id="addNote">Add note</button><span class="grow"></span><button class="linkbtn" type="button" id="tlOpen">Expand all</button><button class="linkbtn" type="button" id="tlShut">Collapse all</button></div><div class="tl">' +
-    (A.length ? A.map(a => tlItem(a, lead.unread && a.id === (A.find(x => x.type === 'email_in') || {}).id)).join('') : '<div class="empty">Nothing yet.</div>') +
-    '</div></div></div></div>';
+    (A.length ? A.map(a => tlItem(a, lead.unread && a.id === newestIn)).join('') : '<div class="empty">Nothing yet.</div>') +
+    '</div></div></div></div>' +
+    '<div class="card"><h2>Partners</h2>' + (reqs.length ? reqs.map(rq => partnerBlock(rq)).join('') : '<div class="empty">No price requests sent yet.</div>') + (PA.length ? '<h3 style="margin:14px 0 8px">Messages <span class="muted small">(' + PA.length + ')</span></h3><div class="plist">' + PA.map(a => tlItem(a, lead.unread && a.id === newestIn, pnames)).join('') + '</div>' : '') + '</div>';
 
   if (lead.unread) sb.from('leads').update({ unread: false }).eq('id', id).then(() => refreshNavCount());
   const reload = () => route();
@@ -377,8 +383,8 @@ async function viewLead(v, id) {
     const r2 = await sb.from('activities').insert({ lead_id: id, type: 'note', body: t }); if (r2.error) return fail(r2.error);
     reload();
   });
-  $('#tlOpen', v).addEventListener('click', () => $$('details.ti', v).forEach(d => { d.open = true; }));
-  $('#tlShut', v).addEventListener('click', () => $$('details.ti', v).forEach(d => { d.open = false; }));
+  $('#tlOpen', v).addEventListener('click', () => $$('.tl details.ti', v).forEach(d => { d.open = true; }));
+  $('#tlShut', v).addEventListener('click', () => $$('.tl details.ti', v).forEach(d => { d.open = false; }));
   const won = $('#aWon', v), lost = $('#aLost', v), reopen = $('#aReopen', v);
   if (won) won.addEventListener('click', () => closeLeadModal(lead, 'won', reload));
   if (lost) lost.addEventListener('click', () => closeLeadModal(lead, 'lost', reload));
@@ -407,11 +413,12 @@ async function viewLead(v, id) {
   }));
 }
 
-const TL = { email_out: ['↗', 'Sent'], email_in: ['↙', 'Reply'], note: ['✎', 'Note'], status: ['•', 'Update'], quote: ['£', 'Quote'], partner_request: ['?', 'Partner'], enquiry: ['★', 'Enquiry'] };
-function tlItem(a, open) {
+const TL = { email_out: ['↗', 'Sent'], email_in: ['↙', 'Reply'], note: ['✎', 'Note'], status: ['•', 'Update'], quote: ['£', 'Quote'], partner_request: ['?', 'Request sent'], enquiry: ['★', 'Enquiry'] };
+function tlItem(a, open, pn) {
   const m = a.meta || {}, t = TL[a.type] || ['•', a.type];
   const body = String(a.body || '').trim();
-  const people = a.type === 'email_in' ? (m.from_name ? m.from_name + ' <' + m.from + '>' : m.from || '') : [].concat(m.to || []).join(', ');
+  let people = a.type === 'email_in' ? (m.from_name ? m.from_name + ' <' + m.from + '>' : m.from || '') : [].concat(m.to || []).join(', ');
+  if (pn) { const nm = pn[m.partner_id] || pn[String(m.from || '').toLowerCase()] || pn[String([].concat(m.to || [])[0] || '').toLowerCase()]; if (nm) people = nm; }
   const pv = body.replace(/^(hi|hello|dear)\b[^\n]*\n+/i, '').replace(/\s+/g, ' ').slice(0, 110);
   const head = '<span class="ic">' + t[0] + '</span><span class="sm"><span class="lbl">' + t[1] + (people ? ' · ' + (a.type === 'email_in' ? 'from ' : 'to ') + esc(people) : '') + '</span><b>' + esc(a.subject || (a.type === 'note' ? 'Note' : labelType(a.type))) + '</b>' + (body ? '<span class="pv">' + esc(pv) + '</span>' : '') + '</span><time>' + fmtDT(a.created_at) + '</time>';
   if (!body) return '<div class="ti ' + esc(a.type) + ' flat"><div class="tis">' + head + '</div></div>';
