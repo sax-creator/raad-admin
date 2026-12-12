@@ -1,4 +1,4 @@
-# RAAD back office
+# RAAD Cockpit
 
 A private admin panel for RAAD Vans: every lead ever, an Active board, won/lost with reasons, email from the panel,
 price requests to partners, and PDF quotes. Plain HTML/JS front end plus two small serverless functions. No build step,

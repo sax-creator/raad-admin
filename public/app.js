@@ -72,7 +72,7 @@ const closeModal = () => { if (dlg.open) dlg.close(); };
 
 /* ---------- auth ---------- */
 function showLogin(msg) {
-  app.innerHTML = '<div class="login"><h1>RAAD back office</h1><form id="lf"><div class="field"><label>Email</label><input type="email" name="email" autocomplete="username" required></div><div class="field"><label>Password</label><input type="password" name="password" autocomplete="current-password" required></div><div class="err" id="lerr">' + esc(msg || '') + '</div><button class="btn pri" type="submit">Sign in</button></form></div>';
+  app.innerHTML = '<div class="login"><h1>RAAD Cockpit</h1><form id="lf"><div class="field"><label>Email</label><input type="email" name="email" autocomplete="username" required></div><div class="field"><label>Password</label><input type="password" name="password" autocomplete="current-password" required></div><div class="err" id="lerr">' + esc(msg || '') + '</div><button class="btn pri" type="submit">Sign in</button></form></div>';
   $('#lf').addEventListener('submit', async e => {
     e.preventDefault();
     const f = e.target; const btn = $('button', f);
@@ -103,7 +103,7 @@ async function boot() {
 /* ---------- shell and router ---------- */
 const NAV = [['', 'Dashboard'], ['active', 'Active'], ['leads', 'All leads'], ['unmatched', 'Unmatched'], ['partners', 'Partners'], ['templates', 'Templates'], ['settings', 'Settings']];
 function renderShell() {
-  app.innerHTML = '<div class="shell"><aside class="side"><div class="brand">RAAD<span>.</span></div>' +
+  app.innerHTML = '<div class="shell"><aside class="side"><div class="brand">Cockpit<span>.</span></div>' +
     NAV.map(n => '<a href="#/' + n[0] + '" data-nav="' + n[0] + '">' + n[1] + (n[0] === 'active' ? ' <span class="badge" id="navActive" hidden></span>' : '') + (n[0] === 'unmatched' ? ' <span class="badge" id="navUnm" hidden></span>' : '') + '</a>').join('') +
     '<div class="foot">' + esc(me) + '<br><button class="btn ghost sm" id="signout" type="button" style="color:#fff;border-color:#4d6082">Sign out</button></div></aside><main id="view"></main></div>';
   $('#signout').addEventListener('click', async () => { await sb.auth.signOut(); showLogin(); });

@@ -1,4 +1,4 @@
--- RAAD back office schema. Run the whole file once in Supabase: SQL Editor > New query > paste > Run.
+-- RAAD Cockpit schema. Run the whole file once in Supabase: SQL Editor > New query > paste > Run.
 -- Then add yourself as an admin (see the last section).
 
 create extension if not exists pgcrypto;
