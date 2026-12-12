@@ -137,29 +137,67 @@ create policy quotes_files_admin on storage.objects for all to authenticated
   using (bucket_id = 'quotes' and is_admin()) with check (bucket_id = 'quotes' and is_admin());
 
 -- ---------- starter content (edit all of this in the panel) ----------
+-- Dollar-quoted strings ($q$ ... $q$) so apostrophes and line breaks need no escaping.
 insert into settings (key, value) values
- ('company_name', 'RAAD Vans'),
- ('legal_line', 'RAAD Vans is a trading name of Sax Ltd, registered in the Isle of Man, company number 136910C. VAT number GB005551607. Registered office: Sandford Villa, Douglas, Isle of Man, IM2 5HW.'),
- ('my_name', 'Ben'),
- ('email_signature', E'Kind regards,\nBen\nRAAD Vans\n07624 409665\nsales@raadvans.com\nwww.raadvans.com'),
- ('vat_rate', '20'),
- ('quote_validity_days', '7'),
- ('quote_notes', E'Prices are shown excluding VAT unless stated. Availability and specification are confirmed on order. Delivery date is an estimate and is confirmed when the van is ordered. See www.raadvans.com/terms for our terms of sale.'),
- ('lost_reasons', E'Price too high\nBought elsewhere\nNo response\nFinance declined\nTiming\nVehicle unavailable\nOther')
+ ('company_name', $q$RAAD Vans$q$),
+ ('legal_line', $q$RAAD Vans is a trading name of Sax Ltd, registered in the Isle of Man, company number 136910C. VAT number GB005551607. Registered office: Sandford Villa, Douglas, Isle of Man, IM2 5HW.$q$),
+ ('my_name', $q$Ben$q$),
+ ('email_signature', $q$Kind regards,
+Ben
+RAAD Vans
+07624 409665
+sales@raadvans.com
+www.raadvans.com$q$),
+ ('vat_rate', $q$20$q$),
+ ('quote_validity_days', $q$7$q$),
+ ('quote_notes', $q$Prices are shown excluding VAT unless stated. Stock and specification are confirmed on order. Delivery date is an estimate and is confirmed when the van is ordered. See www.raadvans.com/terms for our terms of sale.$q$),
+ ('lost_reasons', $q$Price too high
+Bought elsewhere
+No response
+Finance declined
+Timing
+Vehicle unavailable
+Other$q$)
 on conflict (key) do nothing;
 
 insert into templates (kind, name, subject, body)
-select * from (values
- ('email', 'Enquiry received', 'Your van enquiry: {{vehicle}}',
-  E'Hi {{first_name}},\n\nThanks for getting in touch about {{vehicle}}. I''m looking into availability and pricing and will come back to you shortly with a written quotation.\n\nIf there is anything you would like me to know in the meantime, such as timing, colour or specification, just reply to this email.'),
- ('email', 'Quotation attached', 'Your RAAD Vans quotation {{quote_number}}',
-  E'Hi {{first_name}},\n\nPlease find attached quotation {{quote_number}} for {{vehicle}}, totalling {{quote_total}} including VAT.\n\nThe quotation is valid until {{quote_valid_until}}. If you would like to go ahead, or want anything changed, just reply to this email.'),
- ('email', 'Follow up', 'Following up: {{vehicle}}',
-  E'Hi {{first_name}},\n\nJust following up on the quotation for {{vehicle}}. Do you have any questions, or would you like me to adjust anything?'),
- ('partner_request', 'Price request', 'Price request: {{vehicle}}',
-  E'Hi {{partner_contact}},\n\nI have a customer looking for {{vehicle}}.\n\nSpecification: {{spec}}\nQuantity: {{quantity}}\n\nCould you please let me know your best available price, and availability or lead time?\n\nThanks')
-) as v(kind, name, subject, body)
-where not exists (select 1 from templates);
+select 'email', 'Enquiry received', $q$Your van enquiry: {{vehicle}}$q$,
+$q$Hi {{first_name}},
+
+Thanks for getting in touch about {{vehicle}}. I am looking into stock and pricing and will come back to you shortly with a written quotation.
+
+If there is anything you would like me to know in the meantime, such as timing, colour or specification, just reply to this email.$q$
+where not exists (select 1 from templates where name = 'Enquiry received');
+
+insert into templates (kind, name, subject, body)
+select 'email', 'Quotation attached', $q$Your RAAD Vans quotation {{quote_number}}$q$,
+$q$Hi {{first_name}},
+
+Please find attached quotation {{quote_number}} for {{vehicle}}, totalling {{quote_total}} including VAT.
+
+The quotation is valid until {{quote_valid_until}}. If you would like to go ahead, or want anything changed, just reply to this email.$q$
+where not exists (select 1 from templates where name = 'Quotation attached');
+
+insert into templates (kind, name, subject, body)
+select 'email', 'Follow up', $q$Following up: {{vehicle}}$q$,
+$q$Hi {{first_name}},
+
+Just following up on the quotation for {{vehicle}}. Do you have any questions, or would you like me to adjust anything?$q$
+where not exists (select 1 from templates where name = 'Follow up');
+
+insert into templates (kind, name, subject, body)
+select 'partner_request', 'Price request', $q$Price request: {{vehicle}}$q$,
+$q$Hi {{partner_contact}},
+
+I have a customer looking for {{vehicle}}.
+
+Specification: {{spec}}
+Quantity: {{quantity}}
+
+Could you please let me know your best price, and when you could supply it?
+
+Thanks$q$
+where not exists (select 1 from templates where name = 'Price request');
 
 -- ---------- LAST STEP: make yourself an admin (replace with your login email) ----------
 -- insert into admins (email) values ('ben@sax.co.im');
