@@ -1,0 +1,592 @@
+(function () {
+'use strict';
+const cfg = window.RAAD_CONFIG || {};
+const app = document.getElementById('app');
+if (!cfg.supabaseUrl || !cfg.supabaseAnonKey) {
+  app.innerHTML = '<div class="login"><h1>Set-up needed</h1><p>Add your Supabase project URL and anon key to <code>public/config.js</code>, then reload.</p></div>';
+  return;
+}
+const sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
+
+/* ---------- helpers ---------- */
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const esc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const fmtDate = d => d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const fmtDT = d => d ? new Date(d).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+const gbp = n => (n == null || n === '') ? '' : '£' + Number(n).toLocaleString('en-GB', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const today = () => new Date().toISOString().slice(0, 10);
+const addDays = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+const num = v => { const n = parseFloat(String(v).replace(/[£,\s]/g, '')); return isNaN(n) ? null : n; };
+const round2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
+
+const STAGES = [['enquiry', 'Enquiry'], ['sourcing', 'Sourcing'], ['quoted', 'Quoted'], ['negotiating', 'Negotiating'], ['finance', 'Finance'], ['ordered', 'Ordered'], ['in_transit', 'In transit'], ['handover', 'Handover']];
+const stageName = k => (STAGES.find(s => s[0] === k) || [k, k])[1];
+
+let settings = {}, me = '';
+let toastTimer;
+function toast(msg, bad) {
+  const t = $('#toast');
+  t.textContent = msg; t.className = 'show' + (bad ? ' bad' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ''; }, bad ? 6000 : 2600);
+}
+function fail(e, what) {
+  console.error(what || 'error', e);
+  toast((what ? what + ': ' : '') + (e && e.message ? e.message : 'something went wrong'), true);
+}
+function fill(tpl, ctx) {
+  return String(tpl || '').replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (m, k) => ctx[k] != null && ctx[k] !== '' ? ctx[k] : '');
+}
+function leadCtx(lead, extra) {
+  const first = (lead.name || '').trim().split(/\s+/)[0] || 'there';
+  return Object.assign({
+    customer_name: lead.name || '', first_name: first, company: lead.company || '',
+    vehicle: lead.vehicle_interest || 'the vehicle', email: lead.email || '', phone: lead.phone || '',
+    my_name: settings.my_name || ''
+  }, extra || {});
+}
+async function api(path, body) {
+  const { data } = await sb.auth.getSession();
+  const token = data.session && data.session.access_token;
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('Request failed (' + r.status + ')'));
+  return j;
+}
+async function busy(btn, fn) {
+  const old = btn.textContent; btn.disabled = true; btn.textContent = 'Working…';
+  try { return await fn(); } finally { btn.disabled = false; btn.textContent = old; }
+}
+
+/* ---------- modal ---------- */
+const dlg = $('#modal');
+$('#modalForm').addEventListener('submit', e => e.preventDefault());
+dlg.addEventListener('click', e => { if (e.target.closest('[data-close]')) { e.preventDefault(); dlg.close(); } });
+function openModal(title, html, bind) {
+  $('#modalTitle').textContent = title;
+  $('#modalBody').innerHTML = html;
+  if (!dlg.open) dlg.showModal();
+  if (bind) bind($('#modalBody'));
+}
+const closeModal = () => { if (dlg.open) dlg.close(); };
+
+/* ---------- auth ---------- */
+function showLogin(msg) {
+  app.innerHTML = '<div class="login"><h1>RAAD back office</h1><form id="lf"><div class="field"><label>Email</label><input type="email" name="email" autocomplete="username" required></div><div class="field"><label>Password</label><input type="password" name="password" autocomplete="current-password" required></div><div class="err" id="lerr">' + esc(msg || '') + '</div><button class="btn pri" type="submit">Sign in</button></form></div>';
+  $('#lf').addEventListener('submit', async e => {
+    e.preventDefault();
+    const f = e.target; const btn = $('button', f);
+    btn.disabled = true;
+    const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
+    btn.disabled = false;
+    if (error) { $('#lerr').textContent = error.message; return; }
+    boot();
+  });
+}
+
+async function boot() {
+  const { data } = await sb.auth.getSession();
+  if (!data.session) return showLogin();
+  me = data.session.user.email;
+  const adm = await sb.from('admins').select('email');
+  if (adm.error || !adm.data || !adm.data.length) {
+    await sb.auth.signOut();
+    return showLogin('This login is not authorised for the back office.');
+  }
+  const st = await sb.from('settings').select('key,value');
+  settings = {};
+  (st.data || []).forEach(r => { settings[r.key] = r.value; });
+  renderShell();
+  route();
+}
+
+/* ---------- shell and router ---------- */
+const NAV = [['', 'Dashboard'], ['active', 'Active'], ['leads', 'All leads'], ['partners', 'Partners'], ['templates', 'Templates'], ['settings', 'Settings']];
+function renderShell() {
+  app.innerHTML = '<div class="shell"><aside class="side"><div class="brand">RAAD<span>.</span></div>' +
+    NAV.map(n => '<a href="#/' + n[0] + '" data-nav="' + n[0] + '">' + n[1] + (n[0] === 'active' ? ' <span class="badge" id="navActive" hidden></span>' : '') + '</a>').join('') +
+    '<div class="foot">' + esc(me) + '<br><button class="btn ghost sm" id="signout" type="button" style="color:#fff;border-color:#4d6082">Sign out</button></div></aside><main id="view"></main></div>';
+  $('#signout').addEventListener('click', async () => { await sb.auth.signOut(); showLogin(); });
+}
+async function refreshNavCount() {
+  const el = $('#navActive'); if (!el) return;
+  const r = await sb.from('leads').select('id', { count: 'exact', head: true }).in('status', ['new', 'active']);
+  if (r.count) { el.textContent = r.count; el.hidden = false; } else el.hidden = true;
+}
+async function route() {
+  if (!$('#view')) return;
+  const parts = location.hash.replace(/^#\/?/, '').split('/');
+  const key = parts[0] || '';
+  $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (key === 'lead' ? 'active' : key)));
+  const v = $('#view'); v.innerHTML = '<p class="muted">Loading…</p>';
+  refreshNavCount();
+  try {
+    if (key === '') await viewDashboard(v);
+    else if (key === 'active') await viewActive(v);
+    else if (key === 'leads') await viewLeads(v);
+    else if (key === 'lead') await viewLead(v, parts[1]);
+    else if (key === 'partners') await viewPartners(v);
+    else if (key === 'templates') await viewTemplates(v);
+    else if (key === 'settings') await viewSettings(v);
+    else v.innerHTML = '<p>Page not found.</p>';
+  } catch (e) { v.innerHTML = '<p class="err">Could not load this page: ' + esc(e.message) + '</p>'; console.error(e); }
+}
+window.addEventListener('hashchange', route);
+
+/* ---------- small renderers ---------- */
+const pill = l => '<span class="pill ' + esc(l.status) + '">' + esc(l.status === 'active' ? stageName(l.stage) : l.status) + '</span>';
+const who = l => esc(l.name || l.email || 'Unknown') + (l.company ? '<br><span class="muted small">' + esc(l.company) + '</span>' : '');
+const isDue = l => l.next_action_date && l.next_action_date <= today() && (l.status === 'new' || l.status === 'active');
+
+function leadTable(rows) {
+  if (!rows.length) return '<div class="empty">Nothing here yet.</div>';
+  return '<div class="tablewrap"><table><thead><tr><th>Received</th><th>Lead</th><th>Vehicle</th><th>Status</th><th>Value</th><th>Next action</th></tr></thead><tbody>' +
+    rows.map(l => '<tr class="link" data-href="#/lead/' + l.id + '"><td>' + fmtDate(l.created_at) + '</td><td>' + who(l) + '</td><td>' + esc(l.vehicle_interest) + '</td><td>' + pill(l) + (l.status === 'lost' && l.closed_reason ? '<br><span class="muted small">' + esc(l.closed_reason) + '</span>' : '') + '</td><td>' + gbp(l.value) + '</td><td' + (isDue(l) ? ' class="err"' : '') + '>' + esc(l.next_action || '') + (l.next_action_date ? '<br><span class="small">' + fmtDate(l.next_action_date) + '</span>' : '') + '</td></tr>').join('') +
+    '</tbody></table></div>';
+}
+function bindRows(root) { $$('tr[data-href]', root).forEach(tr => tr.addEventListener('click', () => { location.hash = tr.dataset.href; })); }
+
+/* ---------- dashboard ---------- */
+async function viewDashboard(v) {
+  const r = await sb.from('leads').select('id,created_at,name,company,email,vehicle_interest,status,stage,value,closed_at,closed_reason,next_action,next_action_date').order('created_at', { ascending: false });
+  if (r.error) throw r.error;
+  const L = r.data;
+  const by = s => L.filter(l => l.status === s);
+  const won = by('won'), lost = by('lost'), act = by('active'), nw = by('new');
+  const since = Date.now() - 30 * 864e5;
+  const won30 = won.filter(l => l.closed_at && new Date(l.closed_at) > since);
+  const rate = won.length + lost.length ? Math.round(100 * won.length / (won.length + lost.length)) + '%' : '–';
+  const pipeline = act.reduce((s, l) => s + (Number(l.value) || 0), 0);
+  const due = L.filter(isDue);
+  const reasons = {};
+  lost.forEach(l => { const k = l.closed_reason || 'No reason given'; reasons[k] = (reasons[k] || 0) + 1; });
+  v.innerHTML = '<div class="top"><h1>Dashboard</h1></div>' +
+    '<div class="grid4"><div class="stat"><b>' + nw.length + '</b><span>New, not picked up</span></div><div class="stat"><b>' + act.length + '</b><span>Active</span></div><div class="stat"><b>' + gbp(pipeline) + '</b><span>Active pipeline (ex VAT)</span></div><div class="stat"><b>' + won30.length + '</b><span>Won in last 30 days</span></div><div class="stat"><b>' + rate + '</b><span>Win rate (' + won.length + ' won, ' + lost.length + ' lost)</span></div></div>' +
+    (due.length ? '<div class="card"><h2>Needs action</h2>' + leadTable(due) + '</div>' : '') +
+    '<div class="card"><h2>New leads</h2>' + leadTable(nw) + '</div>' +
+    '<div class="card"><h2>Recently active</h2>' + leadTable(act.slice(0, 8)) + '</div><div class="card" style="max-width:520px"><h2>Why we lose</h2>' +
+    (lost.length ? '<table><tbody>' + Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(e => '<tr><td>' + esc(e[0]) + '</td><td>' + e[1] + '</td></tr>').join('') + '</tbody></table>' : '<div class="empty">No lost leads yet.</div>') + '</div>';
+  bindRows(v);
+}
+
+/* ---------- all leads ---------- */
+async function viewLeads(v) {
+  const r = await sb.from('leads').select('id,created_at,name,company,email,phone,vehicle_interest,status,stage,value,closed_reason,next_action,next_action_date').order('created_at', { ascending: false });
+  if (r.error) throw r.error;
+  const L = r.data;
+  v.innerHTML = '<div class="top"><h1>All leads <span class="muted small" id="cnt"></span></h1><button class="btn pri" id="addLead" type="button">Add lead</button></div>' +
+    '<div class="row" style="margin-bottom:14px"><input id="q" placeholder="Search name, company, email, vehicle…"><select id="sf"><option value="">All statuses</option><option value="new">New</option><option value="active">Active</option><option value="won">Won</option><option value="lost">Lost</option></select></div><div id="tbl"></div>';
+  const draw = () => {
+    const q = $('#q').value.toLowerCase().trim(), s = $('#sf').value;
+    const rows = L.filter(l => (!s || l.status === s) && (!q || [l.name, l.company, l.email, l.phone, l.vehicle_interest].join(' ').toLowerCase().includes(q)));
+    $('#cnt').textContent = '(' + rows.length + ')';
+    $('#tbl').innerHTML = leadTable(rows); bindRows($('#tbl'));
+  };
+  $('#q').addEventListener('input', draw); $('#sf').addEventListener('change', draw); draw();
+  $('#addLead').addEventListener('click', () => addLeadModal());
+}
+function addLeadModal() {
+  openModal('Add a lead', leadForm({ source: 'manual' }) + '<div class="mfoot"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="saveNew">Add lead</button></div>', root => {
+    $('#saveNew', root).addEventListener('click', async e => {
+      const d = readLeadForm(root);
+      if (!d.name && !d.email) return toast('Add a name or an email.', true);
+      try {
+        await busy(e.target, async () => {
+          const r = await sb.from('leads').insert(Object.assign({ source: 'manual' }, d)).select().single();
+          if (r.error) throw r.error;
+          await sb.from('activities').insert({ lead_id: r.data.id, type: 'note', subject: 'Lead added manually' });
+          closeModal(); location.hash = '#/lead/' + r.data.id;
+        });
+      } catch (err) { fail(err, 'Could not add lead'); }
+    });
+  });
+}
+function leadForm(l) {
+  return '<div class="row"><div class="field"><label>Name</label><input name="name" value="' + esc(l.name) + '"></div><div class="field"><label>Company</label><input name="company" value="' + esc(l.company) + '"></div></div>' +
+    '<div class="row"><div class="field"><label>Email</label><input name="email" type="email" value="' + esc(l.email) + '"></div><div class="field"><label>Phone</label><input name="phone" value="' + esc(l.phone) + '"></div></div>' +
+    '<div class="field"><label>Vehicle interested in</label><input name="vehicle_interest" value="' + esc(l.vehicle_interest) + '"></div>' +
+    '<div class="row"><div class="field"><label>Expected value ex VAT (£)</label><input name="value" inputmode="decimal" value="' + esc(l.value == null ? '' : l.value) + '"></div><div class="field"><label>Next action</label><input name="next_action" value="' + esc(l.next_action) + '"></div><div class="field"><label>Next action date</label><input name="next_action_date" type="date" value="' + esc(l.next_action_date || '') + '"></div></div>' +
+    '<div class="field"><label>Original message / notes</label><textarea name="message">' + esc(l.message) + '</textarea></div>' +
+    '<div class="field"><label><input type="checkbox" name="wants_finance" style="width:auto" ' + (l.wants_finance ? 'checked' : '') + '> Interested in finance</label></div>';
+}
+function readLeadForm(root) {
+  const g = n => (root.querySelector('[name="' + n + '"]') || {}).value;
+  return {
+    name: (g('name') || '').trim() || null, company: (g('company') || '').trim() || null,
+    email: (g('email') || '').trim().toLowerCase() || null, phone: (g('phone') || '').trim() || null,
+    vehicle_interest: (g('vehicle_interest') || '').trim() || null, value: num(g('value') || ''),
+    next_action: (g('next_action') || '').trim() || null, next_action_date: g('next_action_date') || null,
+    message: (g('message') || '').trim() || null, wants_finance: !!root.querySelector('[name="wants_finance"]').checked
+  };
+}
+
+/* ---------- active board ---------- */
+async function viewActive(v) {
+  const r = await sb.from('leads').select('id,created_at,name,company,vehicle_interest,status,stage,value,next_action,next_action_date').in('status', ['new', 'active']).order('created_at', { ascending: true });
+  if (r.error) throw r.error;
+  const cols = [['new', 'New']].concat(STAGES);
+  const card = l => '<a class="lcard" href="#/lead/' + l.id + '"><b>' + esc(l.name || 'Unknown') + '</b>' + (l.company ? '<span class="muted small">' + esc(l.company) + '</span><br>' : '') + '<span class="small">' + esc(l.vehicle_interest || '') + '</span>' + (l.value ? '<br><span class="small">' + gbp(l.value) + '</span>' : '') + (l.next_action ? '<br><span class="small ' + (isDue(l) ? 'due' : 'muted') + '">' + esc(l.next_action) + (l.next_action_date ? ' · ' + fmtDate(l.next_action_date) : '') + '</span>' : '') + '</a>';
+  v.innerHTML = '<div class="top"><h1>Active</h1><span class="muted">' + r.data.length + ' being worked on</span></div><div class="board">' +
+    cols.map(c => {
+      const items = r.data.filter(l => c[0] === 'new' ? l.status === 'new' : (l.status === 'active' && l.stage === c[0]));
+      return '<div class="col"><h3>' + c[1] + '<span>' + items.length + '</span></h3>' + items.map(card).join('') + '</div>';
+    }).join('') + '</div>';
+}
+
+/* ---------- lead detail ---------- */
+async function viewLead(v, id) {
+  const r = await sb.from('leads').select('*, partner_requests(*, partner_request_recipients(*, partners(name,email)))').eq('id', id).single();
+  if (r.error) throw r.error;
+  const lead = r.data;
+  const [acts, quotes] = await Promise.all([
+    sb.from('activities').select('*').eq('lead_id', id).order('created_at', { ascending: false }),
+    sb.from('quotes').select('*').eq('lead_id', id).order('created_at', { ascending: false })
+  ]);
+  const A = acts.data || [], Q = quotes.data || [];
+  const reqs = (lead.partner_requests || []).sort((a, b) => b.created_at.localeCompare(a.created_at));
+  const open = lead.status === 'new' || lead.status === 'active';
+
+  const closedBox = !open ? '<div class="help" style="margin-bottom:12px"><b>' + (lead.status === 'won' ? 'Won' : 'Lost') + '</b> on ' + fmtDate(lead.closed_at) + (lead.closed_reason ? ' · ' + esc(lead.closed_reason) : '') + (lead.closed_note ? '<br>' + esc(lead.closed_note) : '') + '</div>' : '';
+
+  v.innerHTML = '<div class="top"><div><a href="#/leads" class="small">← All leads</a><h1>' + esc(lead.name || lead.email || 'Lead') + ' ' + pill(lead) + '</h1><span class="muted small">Received ' + fmtDT(lead.created_at) + ' · ' + esc(lead.source || '') + (lead.wants_finance ? ' · wants finance' : '') + '</span></div></div>' +
+    '<div class="actions">' +
+    '<button class="btn" type="button" id="aEmail">Email</button><button class="btn" type="button" id="aPartner">Ask partners for prices</button><button class="btn" type="button" id="aQuote">New quote</button>' +
+    (lead.status === 'new' ? '<button class="btn ghost" type="button" id="aStart">Start working</button>' : '') +
+    (open ? '<button class="btn good" type="button" id="aWon">Mark won</button><button class="btn bad" type="button" id="aLost">Mark lost</button>' : '<button class="btn ghost" type="button" id="aReopen">Reopen</button>') +
+    '</div>' + closedBox +
+    '<div class="cols2"><div><div class="card"><h2>Details</h2>' +
+    (open ? '<div class="field"><label>Stage</label><select id="stageSel">' + STAGES.map(s => '<option value="' + s[0] + '"' + (lead.stage === s[0] ? ' selected' : '') + '>' + s[1] + '</option>').join('') + '</select></div>' : '') +
+    '<div id="lf">' + leadForm(lead) + '</div><button class="btn pri" type="button" id="saveLead">Save details</button></div>' +
+    '<div class="card"><h2>Quotes</h2>' + (Q.length ? '<table><thead><tr><th>Number</th><th>Total inc VAT</th><th>Valid until</th><th></th></tr></thead><tbody>' + Q.map(q => '<tr><td>' + esc(q.number) + '<br><span class="muted small">' + fmtDate(q.created_at) + (q.sent_at ? ' · sent ' + fmtDate(q.sent_at) : '') + '</span></td><td>' + gbp(q.total) + '</td><td>' + fmtDate(q.valid_until) + '</td><td style="white-space:nowrap"><button class="btn ghost sm" type="button" data-dl="' + q.id + '">PDF</button> <button class="btn ghost sm" type="button" data-sendq="' + q.id + '">Email</button></td></tr>').join('') + '</tbody></table>' : '<div class="empty">No quotes yet.</div>') + '</div>' +
+    '<div class="card"><h2>Partner prices</h2>' + (reqs.length ? reqs.map(rq => partnerBlock(rq)).join('') : '<div class="empty">No price requests sent yet.</div>') + '</div></div>' +
+    '<div><div class="card"><h2>Timeline</h2><div class="field"><textarea id="noteText" placeholder="Add a note, e.g. phone call summary…" style="min-height:64px"></textarea></div><button class="btn ghost sm" type="button" id="addNote" style="margin-bottom:16px">Add note</button><ul class="tl">' +
+    (A.length ? A.map(a => '<li class="' + esc(a.type) + '"><div class="meta">' + fmtDT(a.created_at) + ' · ' + esc(labelType(a.type)) + (a.meta && a.meta.to ? ' · to ' + esc([].concat(a.meta.to).join(', ')) : '') + '</div>' + (a.subject ? '<b>' + esc(a.subject) + '</b>' : '') + (a.body ? '<pre>' + esc(a.body) + '</pre>' : '') + '</li>').join('') : '<li class="muted">Nothing yet.</li>') +
+    '</ul></div></div></div>';
+
+  const reload = () => route();
+  const logStatus = (subject, body) => sb.from('activities').insert({ lead_id: id, type: 'status', subject, body: body || null });
+
+  $('#saveLead', v).addEventListener('click', async e => {
+    try {
+      await busy(e.target, async () => {
+        const d = readLeadForm($('#lf', v));
+        const u = await sb.from('leads').update(d).eq('id', id); if (u.error) throw u.error;
+      });
+      toast('Saved'); reload();
+    } catch (err) { fail(err, 'Could not save'); }
+  });
+  const stageSel = $('#stageSel', v);
+  if (stageSel) stageSel.addEventListener('change', async () => {
+    try {
+      const u = await sb.from('leads').update({ stage: stageSel.value, status: 'active' }).eq('id', id); if (u.error) throw u.error;
+      await logStatus('Stage: ' + stageName(stageSel.value)); toast('Stage updated'); reload();
+    } catch (err) { fail(err); }
+  });
+  const aStart = $('#aStart', v);
+  if (aStart) aStart.addEventListener('click', async () => {
+    const u = await sb.from('leads').update({ status: 'active' }).eq('id', id); if (u.error) return fail(u.error);
+    await logStatus('Started working on this lead'); reload();
+  });
+  $('#addNote', v).addEventListener('click', async () => {
+    const t = $('#noteText', v).value.trim(); if (!t) return;
+    const r2 = await sb.from('activities').insert({ lead_id: id, type: 'note', body: t }); if (r2.error) return fail(r2.error);
+    reload();
+  });
+  const won = $('#aWon', v), lost = $('#aLost', v), reopen = $('#aReopen', v);
+  if (won) won.addEventListener('click', () => closeLeadModal(lead, 'won', reload));
+  if (lost) lost.addEventListener('click', () => closeLeadModal(lead, 'lost', reload));
+  if (reopen) reopen.addEventListener('click', async () => {
+    const u = await sb.from('leads').update({ status: 'active', closed_at: null, closed_reason: null, closed_note: null }).eq('id', id); if (u.error) return fail(u.error);
+    await logStatus('Reopened'); reload();
+  });
+  $('#aEmail', v).addEventListener('click', () => emailModal(lead, Q, null, reload));
+  $('#aPartner', v).addEventListener('click', () => partnerModal(lead, reload));
+  $('#aQuote', v).addEventListener('click', () => quoteModal(lead, reqs, Q, reload));
+  $$('[data-dl]', v).forEach(b => b.addEventListener('click', async () => {
+    const q = Q.find(x => x.id === b.dataset.dl);
+    const s = await sb.storage.from('quotes').createSignedUrl(q.pdf_path, 300);
+    if (s.error) return fail(s.error, 'Could not open PDF');
+    window.open(s.data.signedUrl, '_blank', 'noopener');
+  }));
+  $$('[data-sendq]', v).forEach(b => b.addEventListener('click', () => emailModal(lead, Q, Q.find(x => x.id === b.dataset.sendq), reload)));
+  $$('[data-saveprice]', v).forEach(b => b.addEventListener('click', async () => {
+    const row = b.closest('tr');
+    const price = num($('[data-f=price]', row).value);
+    const u = await sb.from('partner_request_recipients').update({
+      price, availability: $('[data-f=avail]', row).value.trim() || null, note: $('[data-f=note]', row).value.trim() || null,
+      replied_at: price != null ? new Date().toISOString() : null
+    }).eq('id', b.dataset.saveprice);
+    if (u.error) return fail(u.error); toast('Saved'); reload();
+  }));
+}
+const labelType = t => ({ enquiry: 'Enquiry', note: 'Note', email_out: 'Email sent', partner_request: 'Partner request', quote: 'Quote', status: 'Status' }[t] || t);
+
+function partnerBlock(rq) {
+  const rec = (rq.partner_request_recipients || []).slice().sort((a, b) => String(a.partners && a.partners.name).localeCompare(String(b.partners && b.partners.name)));
+  const prices = rec.map(x => x.price).filter(p => p != null).map(Number);
+  const best = prices.length ? Math.min.apply(null, prices) : null;
+  return '<div style="margin-bottom:16px"><div class="small muted">' + fmtDT(rq.created_at) + ' · ' + esc(rq.vehicle || '') + (rq.quantity ? ' × ' + esc(rq.quantity) : '') + '</div>' +
+    '<div class="tablewrap"><table><thead><tr><th>Partner</th><th>Price ex VAT</th><th>Availability</th><th>Note</th><th></th></tr></thead><tbody>' +
+    rec.map(x => '<tr class="' + (best != null && Number(x.price) === best ? 'best' : '') + '"><td>' + esc(x.partners && x.partners.name) + '<br><span class="muted small">' + (x.sent_at ? 'sent ' + fmtDate(x.sent_at) : 'not sent') + '</span></td><td><input data-f="price" inputmode="decimal" value="' + esc(x.price == null ? '' : x.price) + '" style="width:90px"></td><td><input data-f="avail" value="' + esc(x.availability) + '"></td><td><input data-f="note" value="' + esc(x.note) + '"></td><td><button class="btn ghost sm" type="button" data-saveprice="' + x.id + '">Save</button></td></tr>').join('') +
+    '</tbody></table></div></div>';
+}
+
+/* ---------- won / lost ---------- */
+function closeLeadModal(lead, outcome, done) {
+  const reasons = (settings.lost_reasons || 'Other').split('\n').map(s => s.trim()).filter(Boolean);
+  const html = outcome === 'lost'
+    ? '<div class="field"><label>Reason lost</label><select id="cReason">' + reasons.map(x => '<option>' + esc(x) + '</option>').join('') + '</select></div>'
+    : '<div class="field"><label>Final sale value ex VAT (£)</label><input id="cValue" inputmode="decimal" value="' + esc(lead.value == null ? '' : lead.value) + '"></div><div class="field"><label>Why did we win? (optional)</label><input id="cReason" placeholder="e.g. price, speed, finance"></div>';
+  openModal(outcome === 'won' ? 'Mark as won' : 'Mark as lost', html + '<div class="field"><label>Note (optional)</label><textarea id="cNote"></textarea></div><div class="mfoot"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn ' + (outcome === 'won' ? 'good' : 'bad') + '" type="button" id="cGo">Confirm</button></div>', root => {
+    $('#cGo', root).addEventListener('click', async e => {
+      try {
+        await busy(e.target, async () => {
+          const reason = ($('#cReason', root).value || '').trim() || null;
+          const note = $('#cNote', root).value.trim() || null;
+          const upd = { status: outcome, closed_at: new Date().toISOString(), closed_reason: reason, closed_note: note };
+          if (outcome === 'won' && $('#cValue', root).value.trim() !== '') upd.value = num($('#cValue', root).value);
+          const u = await sb.from('leads').update(upd).eq('id', lead.id); if (u.error) throw u.error;
+          await sb.from('activities').insert({ lead_id: lead.id, type: 'status', subject: outcome === 'won' ? 'Marked as won' : 'Marked as lost', body: [reason, note].filter(Boolean).join(' · ') || null });
+        });
+        closeModal(); toast(outcome === 'won' ? 'Marked as won' : 'Marked as lost'); done();
+      } catch (err) { fail(err); }
+    });
+  });
+}
+
+/* ---------- email ---------- */
+async function loadTemplates(kind) {
+  const r = await sb.from('templates').select('*').eq('kind', kind).order('name');
+  return r.data || [];
+}
+async function emailModal(lead, quotes, preQuote, done) {
+  const T = await loadTemplates('email');
+  const withPdf = quotes.filter(q => q.pdf_path);
+  const qctx = q => q ? { quote_number: q.number, quote_total: gbp(q.total), quote_valid_until: fmtDate(q.valid_until) } : {};
+  const sig = settings.email_signature || '';
+  openModal('Email ' + (lead.name || lead.email || ''), 
+    '<div class="field"><label>Template</label><select id="eT"><option value="">Blank</option>' + T.map(t => '<option value="' + t.id + '">' + esc(t.name) + '</option>').join('') + '</select></div>' +
+    '<div class="row"><div class="field"><label>To</label><input id="eTo" value="' + esc(lead.email) + '"></div><div class="field"><label>Cc (optional)</label><input id="eCc"></div></div>' +
+    '<div class="field"><label>Subject</label><input id="eS"></div><div class="field"><label>Message</label><textarea id="eB" style="min-height:220px"></textarea></div>' +
+    '<div class="field"><label>Attach quote PDF</label><select id="eQ"><option value="">None</option>' + withPdf.map(q => '<option value="' + q.id + '"' + (preQuote && preQuote.id === q.id ? ' selected' : '') + '>' + esc(q.number) + ' · ' + gbp(q.total) + '</option>').join('') + '</select></div>' +
+    '<div class="mfoot"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="eGo">Send email</button></div>', root => {
+      const apply = () => {
+        const t = T.find(x => x.id === $('#eT', root).value);
+        const q = withPdf.find(x => x.id === $('#eQ', root).value) || preQuote;
+        const ctx = leadCtx(lead, qctx(q));
+        if (t) { $('#eS', root).value = fill(t.subject, ctx); $('#eB', root).value = fill(t.body, ctx).trim() + (sig ? '\n\n' + sig : ''); }
+        else if (!$('#eB', root).value) { $('#eB', root).value = 'Hi ' + ctx.first_name + ',\n\n' + (sig ? '\n\n' + sig : ''); }
+      };
+      $('#eT', root).addEventListener('change', apply);
+      if (preQuote) { const qt = T.find(t => /quot/i.test(t.name)); if (qt) $('#eT', root).value = qt.id; }
+      apply();
+      $('#eGo', root).addEventListener('click', async e => {
+        try {
+          await busy(e.target, async () => {
+            const attachments = [];
+            const qid = $('#eQ', root).value;
+            if (qid) {
+              const q = withPdf.find(x => x.id === qid);
+              const f = await sb.storage.from('quotes').download(q.pdf_path); if (f.error) throw f.error;
+              attachments.push({ filename: q.number + '.pdf', content_base64: window.RaadPdf.toBase64(new Uint8Array(await f.data.arrayBuffer())) });
+            }
+            await api('/api/send-email', { lead_id: lead.id, kind: 'email', to: $('#eTo', root).value, cc: $('#eCc', root).value, subject: $('#eS', root).value, body: $('#eB', root).value, attachments });
+            if (qid) await sb.from('quotes').update({ sent_at: new Date().toISOString() }).eq('id', qid);
+            if (lead.status === 'new') await sb.from('leads').update({ status: 'active' }).eq('id', lead.id);
+          });
+          closeModal(); toast('Email sent'); done();
+        } catch (err) { fail(err, 'Not sent'); }
+      });
+    });
+}
+
+/* ---------- partner price requests ---------- */
+async function partnerModal(lead, done) {
+  const [T, P] = await Promise.all([loadTemplates('partner_request'), sb.from('partners').select('*').eq('active', true).order('name')]);
+  const partners = P.data || [];
+  if (!partners.length) return toast('Add some partners first (Partners page).', true);
+  openModal('Ask partners for a price',
+    '<div class="field"><label>Template</label><select id="pT">' + T.map(t => '<option value="' + t.id + '">' + esc(t.name) + '</option>').join('') + '</select></div>' +
+    '<div class="row"><div class="field"><label>Vehicle</label><input id="pV" value="' + esc(lead.vehicle_interest) + '"></div><div class="field"><label>Quantity</label><input id="pQ" value="1"></div></div>' +
+    '<div class="field"><label>Specification and notes for the partner</label><textarea id="pSpec" style="min-height:70px" placeholder="e.g. L3 H2, 2.0 BlueHDi 140, white, delivered to Heysham"></textarea></div>' +
+    '<div class="field"><label>Subject</label><input id="pS"></div><div class="field"><label>Message (merge fields are filled for each partner)</label><textarea id="pB" style="min-height:150px"></textarea></div>' +
+    '<div class="field"><label>Send to</label>' + partners.map(p => '<label style="font-weight:500;color:inherit"><input type="checkbox" style="width:auto" data-p="' + p.id + '" checked> ' + esc(p.name) + ' <span class="muted small">' + esc(p.email) + '</span></label>').join('') + '</div>' +
+    '<div class="help" id="pPrev"></div><p class="small muted">Customer details are never included. Each partner gets their own email, and replies come to your usual inbox. Log their prices on the lead afterwards.</p>' +
+    '<div class="mfoot"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="pGo">Send requests</button></div>', root => {
+      const ctxFor = p => ({ vehicle: $('#pV', root).value, quantity: $('#pQ', root).value, spec: $('#pSpec', root).value || 'as per vehicle', partner_contact: (p && (p.contact_name || (p.name + ' team'))) || 'there', partner_name: p ? p.name : '', my_name: settings.my_name || '' });
+      const chosen = () => partners.filter(p => $('[data-p="' + p.id + '"]', root).checked);
+      const preview = () => { const p = chosen()[0]; $('#pPrev', root).innerHTML = p ? '<b>Preview for ' + esc(p.name) + ':</b><br>' + esc(fill($('#pS', root).value, ctxFor(p))) + '<br><br>' + esc(fill($('#pB', root).value, ctxFor(p))).replace(/\n/g, '<br>') : 'Select at least one partner.'; };
+      const apply = () => { const t = T.find(x => x.id === $('#pT', root).value); if (t) { $('#pS', root).value = t.subject || ''; $('#pB', root).value = t.body || ''; } preview(); };
+      $('#pT', root).addEventListener('change', apply);
+      $$('input,textarea', root).forEach(i => i.addEventListener('input', preview));
+      $$('[data-p]', root).forEach(i => i.addEventListener('change', preview));
+      apply();
+      $('#pGo', root).addEventListener('click', async e => {
+        const sel = chosen();
+        if (!sel.length) return toast('Select at least one partner.', true);
+        try {
+          let ok = 0, bad = [];
+          await busy(e.target, async () => {
+            const rq = await sb.from('partner_requests').insert({ lead_id: lead.id, vehicle: $('#pV', root).value, spec: $('#pSpec', root).value, quantity: $('#pQ', root).value, subject: $('#pS', root).value, body: $('#pB', root).value }).select().single();
+            if (rq.error) throw rq.error;
+            for (const p of sel) {
+              const c = ctxFor(p);
+              const rec = await sb.from('partner_request_recipients').insert({ request_id: rq.data.id, partner_id: p.id }).select().single();
+              try {
+                const body = fill($('#pB', root).value, c).trim() + (settings.email_signature ? '\n\n' + settings.email_signature : '');
+                await api('/api/send-email', { lead_id: lead.id, kind: 'partner_request', partner_id: p.id, to: p.email, subject: fill($('#pS', root).value, c), body });
+                if (rec.data) await sb.from('partner_request_recipients').update({ sent_at: new Date().toISOString() }).eq('id', rec.data.id);
+                ok++;
+              } catch (err) { bad.push(p.name + ': ' + err.message); }
+            }
+          });
+          closeModal();
+          if (bad.length) toast('Sent ' + ok + '. Failed: ' + bad.join('; '), true); else toast('Sent to ' + ok + ' partner' + (ok === 1 ? '' : 's'));
+          done();
+        } catch (err) { fail(err, 'Not sent'); }
+      });
+    });
+}
+
+/* ---------- quotes ---------- */
+function quoteModal(lead, reqs, quotes, done) {
+  const vatRate = Number(settings.vat_rate || 20);
+  const lines = [{ description: lead.vehicle_interest || 'Vehicle', qty: 1, unit: lead.value != null ? lead.value : '' }, { description: 'Delivery, registration and handover on the Isle of Man', qty: 1, unit: 0 }];
+  const lineRow = (l, i) => '<tr data-i="' + i + '"><td><input data-k="description" value="' + esc(l.description) + '"></td><td style="width:70px"><input data-k="qty" inputmode="decimal" value="' + esc(l.qty) + '"></td><td style="width:120px"><input data-k="unit" inputmode="decimal" value="' + esc(l.unit) + '"></td><td style="width:34px"><button class="btn ghost sm" type="button" data-rm="' + i + '">×</button></td></tr>';
+  openModal('New quote', 
+    '<div class="field"><label>Vehicle description</label><input id="qV" value="' + esc(lead.vehicle_interest) + '"></div>' +
+    '<div class="field"><label>Lines (prices excluding VAT)</label><table class="lines"><thead><tr><th>Description</th><th>Qty</th><th>Unit £</th><th></th></tr></thead><tbody id="qL"></tbody></table><button class="btn ghost sm" type="button" id="qAdd">Add line</button></div>' +
+    '<div class="row"><div class="field"><label>VAT rate %</label><input id="qVat" value="' + vatRate + '"></div><div class="field"><label>Valid until</label><input id="qValid" type="date" value="' + addDays(Number(settings.quote_validity_days || 7)) + '"></div></div>' +
+    '<div class="field"><label>Notes shown on the quote</label><textarea id="qN" style="min-height:90px">' + esc(settings.quote_notes || '') + '</textarea></div><div class="help" id="qTot"></div>' +
+    '<div class="mfoot"><button class="btn ghost" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="qGo">Create PDF</button></div>', root => {
+      const body = $('#qL', root);
+      const draw = () => { body.innerHTML = lines.map(lineRow).join(''); bindLines(); totals(); };
+      const sync = () => { $$('tr[data-i]', body).forEach(tr => { const l = lines[+tr.dataset.i]; $$('input', tr).forEach(i => { l[i.dataset.k] = i.value; }); }); };
+      const calc = () => {
+        const sub = round2(lines.reduce((s, l) => s + (num(l.qty) || 0) * (num(l.unit) || 0), 0));
+        const rate = num($('#qVat', root).value) || 0;
+        const vat = round2(sub * rate / 100);
+        return { sub, rate, vat, total: round2(sub + vat) };
+      };
+      const totals = () => { const t = calc(); $('#qTot', root).innerHTML = 'Subtotal ' + gbp(t.sub) + ' · VAT ' + gbp(t.vat) + ' · <b>Total ' + gbp(t.total) + '</b>'; };
+      const bindLines = () => {
+        $$('tr[data-i] input', body).forEach(i => i.addEventListener('input', () => { sync(); totals(); }));
+        $$('[data-rm]', body).forEach(b => b.addEventListener('click', () => { sync(); lines.splice(+b.dataset.rm, 1); draw(); }));
+      };
+      $('#qAdd', root).addEventListener('click', () => { sync(); lines.push({ description: '', qty: 1, unit: '' }); draw(); });
+      $('#qVat', root).addEventListener('input', totals);
+      draw();
+      $('#qGo', root).addEventListener('click', async e => {
+        sync();
+        const clean = lines.filter(l => (l.description || '').trim() || num(l.unit)).map(l => ({ description: l.description.trim(), qty: num(l.qty) || 1, unit: num(l.unit) || 0 }));
+        if (!clean.length) return toast('Add at least one line.', true);
+        const t = calc();
+        try {
+          let created;
+          await busy(e.target, async () => {
+            const ins = await sb.from('quotes').insert({ lead_id: lead.id, valid_until: $('#qValid', root).value || null, vehicle: $('#qV', root).value.trim() || null, lines: clean, vat_rate: t.rate, subtotal: t.sub, vat: t.vat, total: t.total, notes: $('#qN', root).value.trim() || null }).select().single();
+            if (ins.error) throw ins.error;
+            created = ins.data;
+            const bytes = await window.RaadPdf.buildQuotePdf(created, lead, settings);
+            const path = lead.id + '/' + created.number + '.pdf';
+            const up = await sb.storage.from('quotes').upload(path, new Blob([bytes], { type: 'application/pdf' }), { upsert: true, contentType: 'application/pdf' });
+            if (up.error) throw up.error;
+            const u = await sb.from('quotes').update({ pdf_path: path }).eq('id', created.id); if (u.error) throw u.error;
+            created.pdf_path = path;
+            await sb.from('activities').insert({ lead_id: lead.id, type: 'quote', subject: 'Quote ' + created.number + ' created', body: gbp(t.total) + ' including VAT' });
+            const upd = { value: t.sub, status: 'active' };
+            if (['enquiry', 'sourcing'].includes(lead.stage)) upd.stage = 'quoted';
+            await sb.from('leads').update(upd).eq('id', lead.id);
+          });
+          toast('Quote ' + created.number + ' created');
+          emailModal(Object.assign({}, lead, { status: 'active' }), [created], created, done);
+        } catch (err) { fail(err, 'Could not create the quote'); }
+      });
+    });
+}
+
+/* ---------- partners ---------- */
+async function viewPartners(v) {
+  const r = await sb.from('partners').select('*').order('name');
+  if (r.error) throw r.error;
+  v.innerHTML = '<div class="top"><h1>Partners</h1><button class="btn pri" type="button" id="addP">Add partner</button></div><p class="muted">Suppliers and dealers you ask for prices. Only active partners appear in the price-request list.</p>' +
+    (r.data.length ? '<div class="tablewrap"><table><thead><tr><th>Name</th><th>Contact</th><th>Email</th><th>Notes</th><th></th></tr></thead><tbody>' + r.data.map(p => '<tr class="link" data-id="' + p.id + '"><td>' + esc(p.name) + (p.active ? '' : ' <span class="pill">inactive</span>') + '</td><td>' + esc(p.contact_name) + '</td><td>' + esc(p.email) + '</td><td>' + esc(p.notes) + '</td><td><button class="btn ghost sm" type="button">Edit</button></td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">No partners yet.</div>');
+  $('#addP', v).addEventListener('click', () => partnerForm({ active: true }));
+  $$('tr[data-id]', v).forEach(tr => tr.addEventListener('click', () => partnerForm(r.data.find(p => p.id === tr.dataset.id))));
+}
+function partnerForm(p) {
+  openModal(p.id ? 'Edit partner' : 'Add partner',
+    '<div class="field"><label>Company name</label><input id="pn" value="' + esc(p.name) + '"></div><div class="row"><div class="field"><label>Contact name</label><input id="pc" value="' + esc(p.contact_name) + '"></div><div class="field"><label>Email</label><input id="pe" type="email" value="' + esc(p.email) + '"></div></div><div class="field"><label>Phone</label><input id="pp" value="' + esc(p.phone) + '"></div><div class="field"><label>Notes (makes they supply, terms…)</label><textarea id="pno">' + esc(p.notes) + '</textarea></div><div class="field"><label><input type="checkbox" id="pa" style="width:auto" ' + (p.active ? 'checked' : '') + '> Active</label></div>' +
+    '<div class="mfoot">' + (p.id ? '<button class="btn bad" type="button" id="pdel" style="margin-right:auto">Delete</button>' : '') + '<button class="btn ghost" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="psave">Save</button></div>', root => {
+      $('#psave', root).addEventListener('click', async () => {
+        const d = { name: $('#pn', root).value.trim(), contact_name: $('#pc', root).value.trim() || null, email: $('#pe', root).value.trim().toLowerCase(), phone: $('#pp', root).value.trim() || null, notes: $('#pno', root).value.trim() || null, active: $('#pa', root).checked };
+        if (!d.name || !d.email) return toast('A name and an email are needed.', true);
+        const q = p.id ? sb.from('partners').update(d).eq('id', p.id) : sb.from('partners').insert(d);
+        const r = await q; if (r.error) return fail(r.error);
+        closeModal(); route();
+      });
+      const del = $('#pdel', root);
+      if (del) del.addEventListener('click', async () => {
+        if (!confirm('Delete this partner and their price history?')) return;
+        const r = await sb.from('partners').delete().eq('id', p.id); if (r.error) return fail(r.error);
+        closeModal(); route();
+      });
+    });
+}
+
+/* ---------- templates ---------- */
+const FIELD_HELP = '<div class="help">Merge fields: {{first_name}} {{customer_name}} {{company}} {{vehicle}} {{email}} {{phone}} {{my_name}}. Quote emails also: {{quote_number}} {{quote_total}} {{quote_valid_until}}. Partner requests: {{partner_contact}} {{partner_name}} {{vehicle}} {{spec}} {{quantity}}. Your signature is added when you send.</div>';
+async function viewTemplates(v) {
+  const r = await sb.from('templates').select('*').order('kind').order('name');
+  if (r.error) throw r.error;
+  const group = (kind, title) => '<div class="card"><h2>' + title + '</h2>' + (r.data.filter(t => t.kind === kind).map(t => '<div style="display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-top:1px solid var(--line)"><div><b>' + esc(t.name) + '</b><br><span class="muted small">' + esc(t.subject) + '</span></div><button class="btn ghost sm" type="button" data-t="' + t.id + '">Edit</button></div>').join('') || '<div class="empty">None yet.</div>') + '</div>';
+  v.innerHTML = '<div class="top"><h1>Templates</h1><div class="actions" style="margin:0"><button class="btn pri" type="button" data-new="email">New email template</button><button class="btn pri" type="button" data-new="partner_request">New partner request template</button></div></div>' + group('email', 'Customer emails') + group('partner_request', 'Partner price requests');
+  $$('[data-t]', v).forEach(b => b.addEventListener('click', () => templateForm(r.data.find(t => t.id === b.dataset.t))));
+  $$('[data-new]', v).forEach(b => b.addEventListener('click', () => templateForm({ kind: b.dataset.new, name: '', subject: '', body: '' })));
+}
+function templateForm(t) {
+  openModal(t.id ? 'Edit template' : 'New template',
+    '<div class="field"><label>Name</label><input id="tn" value="' + esc(t.name) + '"></div><div class="field"><label>Subject</label><input id="ts" value="' + esc(t.subject) + '"></div><div class="field"><label>Body</label><textarea id="tb" style="min-height:240px">' + esc(t.body) + '</textarea></div>' + FIELD_HELP +
+    '<div class="mfoot">' + (t.id ? '<button class="btn bad" type="button" id="tdel" style="margin-right:auto">Delete</button>' : '') + '<button class="btn ghost" type="button" data-close>Cancel</button><button class="btn pri" type="button" id="tsave">Save</button></div>', root => {
+      $('#tsave', root).addEventListener('click', async () => {
+        const d = { kind: t.kind, name: $('#tn', root).value.trim(), subject: $('#ts', root).value.trim(), body: $('#tb', root).value };
+        if (!d.name) return toast('Give the template a name.', true);
+        const r = await (t.id ? sb.from('templates').update(d).eq('id', t.id) : sb.from('templates').insert(d)); if (r.error) return fail(r.error);
+        closeModal(); route();
+      });
+      const del = $('#tdel', root);
+      if (del) del.addEventListener('click', async () => {
+        if (!confirm('Delete this template?')) return;
+        const r = await sb.from('templates').delete().eq('id', t.id); if (r.error) return fail(r.error);
+        closeModal(); route();
+      });
+    });
+}
+
+/* ---------- settings ---------- */
+const SETTING_FIELDS = [
+  ['company_name', 'Business name on quotes', 'input'], ['my_name', 'Your first name', 'input'],
+  ['email_signature', 'Email signature', 'textarea'], ['vat_rate', 'Default VAT rate %', 'input'],
+  ['quote_validity_days', 'Quotes valid for (days)', 'input'], ['quote_notes', 'Default notes on quotes', 'textarea'],
+  ['legal_line', 'Legal line in the quote footer', 'textarea'], ['lost_reasons', 'Reasons for losing a lead (one per line)', 'textarea']
+];
+async function viewSettings(v) {
+  v.innerHTML = '<div class="top"><h1>Settings</h1></div><div class="card" style="max-width:720px">' +
+    SETTING_FIELDS.map(f => '<div class="field"><label>' + f[1] + '</label>' + (f[2] === 'textarea' ? '<textarea data-s="' + f[0] + '" style="min-height:90px">' + esc(settings[f[0]]) + '</textarea>' : '<input data-s="' + f[0] + '" value="' + esc(settings[f[0]]) + '">') + '</div>').join('') +
+    '<button class="btn pri" type="button" id="sSave">Save settings</button></div>';
+  $('#sSave', v).addEventListener('click', async e => {
+    try {
+      await busy(e.target, async () => {
+        const rows = $$('[data-s]', v).map(i => ({ key: i.dataset.s, value: i.value }));
+        const r = await sb.from('settings').upsert(rows); if (r.error) throw r.error;
+        rows.forEach(x => { settings[x.key] = x.value; });
+      });
+      toast('Settings saved');
+    } catch (err) { fail(err); }
+  });
+}
+
+/* ---------- start ---------- */
+sb.auth.onAuthStateChange(ev => { if (ev === 'SIGNED_OUT') showLogin(); });
+boot();
+})();

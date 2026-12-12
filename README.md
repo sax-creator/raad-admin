@@ -1,0 +1,63 @@
+# RAAD back office
+
+A private admin panel for RAAD Vans: every lead ever, an Active board, won/lost with reasons, email from the panel,
+price requests to partners, and PDF quotes. Plain HTML/JS front end plus two small serverless functions. No build step,
+no npm packages.
+
+## What it does
+
+- **Leads** arrive from the website form (`/api/enquiry`) or are added by hand. Nothing is ever deleted.
+- **New** leads are ones nobody has picked up. **Start working**, change stage, or send an email and they move to **Active**.
+- **Active** board: New, Enquiry, Sourcing, Quoted, Negotiating, Finance, Ordered, In transit, Handover.
+- **Won / lost** with a reason (the lost reasons list is editable in Settings). The dashboard shows win rate and why you lose.
+- **Email** from sales@raadvans.com through Resend, from templates with merge fields, logged on the lead's timeline.
+- **Partner price requests**: pick a template and partners, each partner gets their own email (customer details are never
+  included). Log their prices on the lead; the lowest is highlighted.
+- **Quotes**: build lines, VAT and notes, a PDF is created, stored privately, and can be emailed as an attachment.
+
+## First-run set-up (about 30 minutes)
+
+### 1. Supabase (database and login)
+1. Create a project at supabase.com. Choose an EU region.
+2. SQL Editor > New query > paste `supabase/schema.sql` > Run.
+3. Authentication > Users > Add user (your email and a strong password). Then Authentication > Sign In / Providers:
+   switch **off** "Allow new users to sign up".
+4. In the SQL Editor run: `insert into admins (email) values ('your-login-email');`
+5. Project Settings > API: copy the **Project URL**, the **anon** key and the **service_role** key.
+   The service_role key is a secret: it goes only into Vercel environment variables, never into a file or a chat.
+
+### 2. Resend (email)
+1. Create an account at resend.com and add the domain `raadvans.com`. Add the DNS records it shows (SPF, DKIM).
+   Wait for it to say Verified, otherwise emails go to spam or are refused.
+2. Create an API key.
+
+### 3. Vercel
+1. Put this folder in its own GitHub repo (private), for example `raad-admin`.
+2. Vercel > Add New Project > import it. No framework, no build command. The `vercel.json` sets the output folder.
+3. Settings > Environment Variables:
+
+| Name | Value |
+|---|---|
+| `SUPABASE_URL` | Project URL |
+| `SUPABASE_ANON_KEY` | anon key |
+| `SUPABASE_SERVICE_ROLE_KEY` | service_role key (secret) |
+| `RESEND_API_KEY` | Resend key (secret) |
+| `MAIL_FROM` | `RAAD Vans <sales@raadvans.com>` |
+| `MAIL_REPLY_TO` | the inbox you read, so replies reach you |
+| `NOTIFY_EMAIL` | where new-enquiry alerts go |
+| `ADMIN_URL` | the panel's address, for the link in alerts |
+| `ALLOWED_ORIGINS` | `https://www.raadvans.com,https://raadvans.com` |
+
+4. Edit `public/config.js` and put the **Project URL** and **anon** key in it (these two are public by design). Commit and deploy.
+5. Add a domain such as `admin.raadvans.com` to the project.
+
+### 4. Connect the website form
+`/api/enquiry` accepts the same fields the current form sends. When you are ready, change `FORM_URL` in the website's
+`site.js` from the Formspree address to `https://admin.raadvans.com/api/enquiry`. Keep Formspree running until you have
+sent a test enquiry through and seen it appear and the alert email arrive.
+
+## Notes
+- Replies to emails go to your normal inbox. They are not pulled back into the panel; add a note on the lead when it matters.
+- Privacy: the panel stores customers' personal data in Supabase and sends email through Resend. Name both in the privacy policy.
+- Everything runs on free tiers at low volume.
+- Not built yet (next phases): orders and delivery tracking, finance referrals to the lender, invoices, supplier price history.

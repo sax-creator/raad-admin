@@ -1,0 +1,7 @@
+{
+  "name": "raad-admin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "RAAD Vans back office: leads, pipeline, email, partner price requests and quotes",
+  "engines": { "node": ">=18" }
+}
