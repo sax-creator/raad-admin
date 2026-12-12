@@ -343,9 +343,9 @@ async function viewLead(v, id) {
     '<div id="lf">' + leadForm(lead) + '</div><button class="btn pri" type="button" id="saveLead">Save details</button></div>' +
     '<div class="card"><h2>Quotes</h2>' + (Q.length ? '<table><thead><tr><th>Number</th><th>Total inc VAT</th><th>Valid until</th><th></th></tr></thead><tbody>' + Q.map(q => '<tr><td>' + esc(q.number) + '<br><span class="muted small">' + fmtDate(q.created_at) + (q.sent_at ? ' · sent ' + fmtDate(q.sent_at) : '') + '</span></td><td>' + gbp(q.total) + '</td><td>' + fmtDate(q.valid_until) + '</td><td style="white-space:nowrap"><button class="btn ghost sm" type="button" data-dl="' + q.id + '">PDF</button> <button class="btn ghost sm" type="button" data-sendq="' + q.id + '">Email</button></td></tr>').join('') + '</tbody></table>' : '<div class="empty">No quotes yet.</div>') + '</div>' +
     '<div class="card"><h2>Partner prices</h2>' + (reqs.length ? reqs.map(rq => partnerBlock(rq)).join('') : '<div class="empty">No price requests sent yet.</div>') + '</div></div>' +
-    '<div><div class="card"><h2>Timeline</h2><div class="field"><textarea id="noteText" placeholder="Add a note, e.g. phone call summary…" style="min-height:64px"></textarea></div><button class="btn ghost sm" type="button" id="addNote" style="margin-bottom:16px">Add note</button><ul class="tl">' +
-    (A.length ? A.map(a => '<li class="' + esc(a.type) + '"><div class="meta">' + fmtDT(a.created_at) + ' · ' + esc(labelType(a.type)) + (a.meta && a.meta.to ? ' · to ' + esc([].concat(a.meta.to).join(', ')) : '') + (a.type === 'email_in' && a.meta && a.meta.from ? ' · from ' + esc(a.meta.from_name ? a.meta.from_name + ' <' + a.meta.from + '>' : a.meta.from) : '') + (a.type === 'email_in' && a.meta && a.meta.attachments && a.meta.attachments.length ? ' · attachments in Zoho: ' + esc(a.meta.attachments.join(', ')) : '') + '</div>' + (a.subject ? '<b>' + esc(a.subject) + '</b>' : '') + (a.body ? '<pre>' + esc(a.body) + '</pre>' : '') + '</li>').join('') : '<li class="muted">Nothing yet.</li>') +
-    '</ul></div></div></div>';
+    '<div><div class="card"><h2>Timeline</h2><div class="field"><textarea id="noteText" placeholder="Add a note, e.g. phone call summary…" style="min-height:64px"></textarea></div><div class="tlbar"><button class="btn ghost sm" type="button" id="addNote">Add note</button><span class="grow"></span><button class="linkbtn" type="button" id="tlOpen">Expand all</button><button class="linkbtn" type="button" id="tlShut">Collapse all</button></div><div class="tl">' +
+    (A.length ? A.map(a => tlItem(a, lead.unread && a.id === (A.find(x => x.type === 'email_in') || {}).id)).join('') : '<div class="empty">Nothing yet.</div>') +
+    '</div></div></div></div>';
 
   if (lead.unread) sb.from('leads').update({ unread: false }).eq('id', id).then(() => refreshNavCount());
   const reload = () => route();
@@ -377,6 +377,8 @@ async function viewLead(v, id) {
     const r2 = await sb.from('activities').insert({ lead_id: id, type: 'note', body: t }); if (r2.error) return fail(r2.error);
     reload();
   });
+  $('#tlOpen', v).addEventListener('click', () => $$('details.ti', v).forEach(d => { d.open = true; }));
+  $('#tlShut', v).addEventListener('click', () => $$('details.ti', v).forEach(d => { d.open = false; }));
   const won = $('#aWon', v), lost = $('#aLost', v), reopen = $('#aReopen', v);
   if (won) won.addEventListener('click', () => closeLeadModal(lead, 'won', reload));
   if (lost) lost.addEventListener('click', () => closeLeadModal(lead, 'lost', reload));
@@ -403,6 +405,21 @@ async function viewLead(v, id) {
     }).eq('id', b.dataset.saveprice);
     if (u.error) return fail(u.error); toast('Saved'); reload();
   }));
+}
+
+const TL = { email_out: ['↗', 'Sent'], email_in: ['↙', 'Reply'], note: ['✎', 'Note'], status: ['•', 'Update'], quote: ['£', 'Quote'], partner_request: ['?', 'Partner'], enquiry: ['★', 'Enquiry'] };
+function tlItem(a, open) {
+  const m = a.meta || {}, t = TL[a.type] || ['•', a.type];
+  const body = String(a.body || '').trim();
+  const people = a.type === 'email_in' ? (m.from_name ? m.from_name + ' <' + m.from + '>' : m.from || '') : [].concat(m.to || []).join(', ');
+  const pv = body.replace(/^(hi|hello|dear)\b[^\n]*\n+/i, '').replace(/\s+/g, ' ').slice(0, 110);
+  const head = '<span class="ic">' + t[0] + '</span><span class="sm"><span class="lbl">' + t[1] + (people ? ' · ' + (a.type === 'email_in' ? 'from ' : 'to ') + esc(people) : '') + '</span><b>' + esc(a.subject || (a.type === 'note' ? 'Note' : labelType(a.type))) + '</b>' + (body ? '<span class="pv">' + esc(pv) + '</span>' : '') + '</span><time>' + fmtDT(a.created_at) + '</time>';
+  if (!body) return '<div class="ti ' + esc(a.type) + ' flat"><div class="tis">' + head + '</div></div>';
+  const files = [].concat(m.attachments || []).filter(Boolean);
+  return '<details class="ti ' + esc(a.type) + '"' + (open ? ' open' : '') + '><summary class="tis">' + head + '<span class="chev">▾</span></summary><div class="tb">' +
+    (m.cc && m.cc.length ? '<div class="th">Cc ' + esc([].concat(m.cc).join(', ')) + '</div>' : '') +
+    (files.length ? '<div class="th">' + files.map(f => '<span class="chip">' + esc(f) + '</span>').join(' ') + (a.type === 'email_in' ? ' <span class="muted small">(attachments are in your Zoho copy)</span>' : '') + '</div>' : '') +
+    '<pre>' + esc(body) + '</pre></div></details>';
 }
 const labelType = t => ({ enquiry: 'Enquiry', note: 'Note', email_out: 'Email sent', email_in: 'Reply received', partner_request: 'Partner request', quote: 'Quote', status: 'Status' }[t] || t);
 

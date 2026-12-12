@@ -44,7 +44,8 @@ function stripQuoted(text) {
     /\n-{2,}\s*Original Message/i,
     /\n_{5,}/,
     /\nFrom:[^\n]*\n(Sent|Date):/,
-    /\n>/
+    /\n>/,
+    /\n(Sent from|Get Outlook for) [^\n]*$/i
   ].map(r => { const m = t.match(r); return m ? m.index : -1; }).filter(i => i >= 0);
   const cut = cuts.length ? Math.min.apply(null, cuts) : -1;
   const out = (cut >= 0 ? t.slice(0, cut) : t).trim();
