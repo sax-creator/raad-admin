@@ -46,7 +46,10 @@ async function requireAdmin(req) {
     headers: { apikey: ANON_KEY, Authorization: 'Bearer ' + token }
   });
   if (!r.ok) return null;
-  const user = await r.json();
+  let user = null;
+  try { user = await r.json(); } catch (e) {
+    throw new Error('SUPABASE_URL looks wrong: it should be https://<project-ref>.supabase.co (no path)');
+  }
   const email = String(user && user.email || '').toLowerCase();
   if (!email) return null;
   const rows = await db('admins?select=email&email=eq.' + encodeURIComponent(email));
