@@ -350,8 +350,9 @@ async function viewLead(v, id) {
     '</div>' +
     '<div><div class="card"><h2>Timeline</h2><div class="field"><textarea id="noteText" placeholder="Add a note, e.g. phone call summary…" style="min-height:64px"></textarea></div><div class="tlbar"><button class="btn ghost sm" type="button" id="addNote">Add note</button><span class="grow"></span><button class="linkbtn" type="button" id="tlOpen">Expand all</button><button class="linkbtn" type="button" id="tlShut">Collapse all</button></div><div class="tl">' +
     (A.length ? A.map(a => tlItem(a, lead.unread && a.id === newestIn)).join('') : '<div class="empty">Nothing yet.</div>') +
-    '</div></div></div></div>' +
-    '<div class="card"><h2>Partners</h2>' + (reqs.length ? reqs.map(rq => partnerBlock(rq)).join('') : '<div class="empty">No price requests sent yet.</div>') + (PA.length ? '<h3 style="margin:14px 0 8px">Messages <span class="muted small">(' + PA.length + ')</span></h3><div class="plist">' + PA.map(a => tlItem(a, lead.unread && a.id === newestIn, pnames)).join('') + '</div>' : '') + '</div>';
+    '</div></div>' +
+    '<div class="card"><h2>Partners</h2>' + (reqs.length ? reqs.map(rq => partnerBlock(rq)).join('') : '<div class="empty">No price requests sent yet.</div>') + (PA.length ? '<h3 style="margin:14px 0 8px">Messages <span class="muted small">(' + PA.length + ')</span></h3><div class="plist">' + PA.map(a => tlItem(a, lead.unread && a.id === newestIn, pnames)).join('') + '</div>' : '') + '</div>' +
+    '</div></div>';
 
   if (lead.unread) sb.from('leads').update({ unread: false }).eq('id', id).then(() => refreshNavCount());
   const reload = () => route();
@@ -403,7 +404,7 @@ async function viewLead(v, id) {
   }));
   $$('[data-sendq]', v).forEach(b => b.addEventListener('click', () => emailModal(lead, Q, Q.find(x => x.id === b.dataset.sendq), reload)));
   $$('[data-saveprice]', v).forEach(b => b.addEventListener('click', async () => {
-    const row = b.closest('tr');
+    const row = b.closest('.prow');
     const price = num($('[data-f=price]', row).value);
     const u = await sb.from('partner_request_recipients').update({
       price, availability: $('[data-f=avail]', row).value.trim() || null, note: $('[data-f=note]', row).value.trim() || null,
@@ -419,7 +420,7 @@ function tlItem(a, open, pn) {
   const body = String(a.body || '').trim();
   let people = a.type === 'email_in' ? (m.from_name ? m.from_name + ' <' + m.from + '>' : m.from || '') : [].concat(m.to || []).join(', ');
   if (pn) { const nm = pn[m.partner_id] || pn[String(m.from || '').toLowerCase()] || pn[String([].concat(m.to || [])[0] || '').toLowerCase()]; if (nm) people = nm; }
-  const pv = body.replace(/^(hi|hello|dear)\b[^\n]*\n+/i, '').replace(/\s+/g, ' ').slice(0, 110);
+  const pv = body.replace(/^(hi|hello|dear)\b[^\n]{0,40},\s*\n+/i, '').replace(/\s+/g, ' ').slice(0, 110);
   const head = '<span class="ic">' + t[0] + '</span><span class="sm"><span class="lbl">' + t[1] + (people ? ' · ' + (a.type === 'email_in' ? 'from ' : 'to ') + esc(people) : '') + '</span><b>' + esc(a.subject || (a.type === 'note' ? 'Note' : labelType(a.type))) + '</b>' + (body ? '<span class="pv">' + esc(pv) + '</span>' : '') + '</span><time>' + fmtDT(a.created_at) + '</time>';
   if (!body) return '<div class="ti ' + esc(a.type) + ' flat"><div class="tis">' + head + '</div></div>';
   const files = [].concat(m.attachments || []).filter(Boolean);
@@ -434,10 +435,13 @@ function partnerBlock(rq) {
   const rec = (rq.partner_request_recipients || []).slice().sort((a, b) => String(a.partners && a.partners.name).localeCompare(String(b.partners && b.partners.name)));
   const prices = rec.map(x => x.price).filter(p => p != null).map(Number);
   const best = prices.length ? Math.min.apply(null, prices) : null;
-  return '<div style="margin-bottom:16px"><div class="small muted">' + fmtDT(rq.created_at) + ' · ' + esc(rq.vehicle || '') + (rq.quantity ? ' × ' + esc(rq.quantity) : '') + '</div>' +
-    '<div class="tablewrap"><table><thead><tr><th>Partner</th><th>Price ex VAT</th><th>Availability</th><th>Note</th><th></th></tr></thead><tbody>' +
-    rec.map(x => '<tr class="' + (best != null && Number(x.price) === best ? 'best' : '') + '"><td>' + esc(x.partners && x.partners.name) + '<br><span class="muted small">' + (x.sent_at ? 'sent ' + fmtDate(x.sent_at) : 'not sent') + '</span></td><td><input data-f="price" inputmode="decimal" value="' + esc(x.price == null ? '' : x.price) + '" style="width:90px"></td><td><input data-f="avail" value="' + esc(x.availability) + '"></td><td><input data-f="note" value="' + esc(x.note) + '"></td><td><button class="btn ghost sm" type="button" data-saveprice="' + x.id + '">Save</button></td></tr>').join('') +
-    '</tbody></table></div></div>';
+  return '<div class="preq"><div class="small muted" style="margin-bottom:6px">' + fmtDT(rq.created_at) + ' · ' + esc(rq.vehicle || '') + (rq.quantity ? ' × ' + esc(rq.quantity) : '') + '</div>' +
+    rec.map(x => {
+      const isBest = best != null && Number(x.price) === best && prices.length > 1;
+      return '<div class="prow' + (isBest ? ' best' : '') + '"><div class="pn"><b>' + esc(x.partners && x.partners.name) + '</b>' + (isBest ? ' <span class="chip val">Best price</span>' : '') + '<span class="muted small">' + (x.sent_at ? 'sent ' + fmtDate(x.sent_at) : 'not sent') + '</span></div>' +
+        '<div class="pf"><label>Price ex VAT<input data-f="price" inputmode="decimal" placeholder="£" value="' + esc(x.price == null ? '' : x.price) + '"></label><label>Availability<input data-f="avail" value="' + esc(x.availability) + '"></label></div>' +
+        '<div class="pf one"><label>Note<input data-f="note" value="' + esc(x.note) + '"></label><button class="btn ghost sm" type="button" data-saveprice="' + x.id + '">Save</button></div></div>';
+    }).join('') + '</div>';
 }
 
 /* ---------- won / lost ---------- */
