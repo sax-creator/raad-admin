@@ -91,7 +91,7 @@ async function boot() {
   const adm = await sb.from('admins').select('email');
   if (adm.error || !adm.data || !adm.data.length) {
     await sb.auth.signOut();
-    return showLogin('This login is not authorised for the back office.');
+    return showLogin('This login is not authorised for Cockpit.');
   }
   const st = await sb.from('settings').select('key,value');
   settings = {};
