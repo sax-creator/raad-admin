@@ -101,10 +101,10 @@ async function boot() {
 }
 
 /* ---------- shell and router ---------- */
-const NAV = [['', 'Dashboard'], ['active', 'Active'], ['leads', 'All leads'], ['partners', 'Partners'], ['templates', 'Templates'], ['settings', 'Settings']];
+const NAV = [['', 'Dashboard'], ['active', 'Active'], ['leads', 'All leads'], ['unmatched', 'Unmatched'], ['partners', 'Partners'], ['templates', 'Templates'], ['settings', 'Settings']];
 function renderShell() {
   app.innerHTML = '<div class="shell"><aside class="side"><div class="brand">RAAD<span>.</span></div>' +
-    NAV.map(n => '<a href="#/' + n[0] + '" data-nav="' + n[0] + '">' + n[1] + (n[0] === 'active' ? ' <span class="badge" id="navActive" hidden></span>' : '') + '</a>').join('') +
+    NAV.map(n => '<a href="#/' + n[0] + '" data-nav="' + n[0] + '">' + n[1] + (n[0] === 'active' ? ' <span class="badge" id="navActive" hidden></span>' : '') + (n[0] === 'unmatched' ? ' <span class="badge" id="navUnm" hidden></span>' : '') + '</a>').join('') +
     '<div class="foot">' + esc(me) + '<br><button class="btn ghost sm" id="signout" type="button" style="color:#fff;border-color:#4d6082">Sign out</button></div></aside><main id="view"></main></div>';
   $('#signout').addEventListener('click', async () => { await sb.auth.signOut(); showLogin(); });
 }
@@ -112,6 +112,11 @@ async function refreshNavCount() {
   const el = $('#navActive'); if (!el) return;
   const r = await sb.from('leads').select('id', { count: 'exact', head: true }).in('status', ['new', 'active']);
   if (r.count) { el.textContent = r.count; el.hidden = false; } else el.hidden = true;
+  const u = $('#navUnm');
+  if (u) {
+    const x = await sb.from('inbox').select('id', { count: 'exact', head: true }).eq('handled', false);
+    if (x.count) { u.textContent = x.count; u.hidden = false; } else u.hidden = true;
+  }
 }
 async function route() {
   if (!$('#view')) return;
@@ -125,6 +130,7 @@ async function route() {
     else if (key === 'active') await viewActive(v);
     else if (key === 'leads') await viewLeads(v);
     else if (key === 'lead') await viewLead(v, parts[1]);
+    else if (key === 'unmatched') await viewUnmatched(v);
     else if (key === 'partners') await viewPartners(v);
     else if (key === 'templates') await viewTemplates(v);
     else if (key === 'settings') await viewSettings(v);
@@ -134,7 +140,7 @@ async function route() {
 window.addEventListener('hashchange', route);
 
 /* ---------- small renderers ---------- */
-const pill = l => '<span class="pill ' + esc(l.status) + '">' + esc(l.status === 'active' ? stageName(l.stage) : l.status) + '</span>';
+const pill = l => '<span class="pill ' + esc(l.status) + '">' + esc(l.status === 'active' ? stageName(l.stage) : l.status) + '</span>' + (l.unread ? ' <span class="pill reply">reply</span>' : '');
 const who = l => esc(l.name || l.email || 'Unknown') + (l.company ? '<br><span class="muted small">' + esc(l.company) + '</span>' : '');
 const isDue = l => l.next_action_date && l.next_action_date <= today() && (l.status === 'new' || l.status === 'active');
 
@@ -148,7 +154,7 @@ function bindRows(root) { $$('tr[data-href]', root).forEach(tr => tr.addEventLis
 
 /* ---------- dashboard ---------- */
 async function viewDashboard(v) {
-  const r = await sb.from('leads').select('id,created_at,name,company,email,vehicle_interest,status,stage,value,closed_at,closed_reason,next_action,next_action_date').order('created_at', { ascending: false });
+  const r = await sb.from('leads').select('id,created_at,name,company,email,vehicle_interest,status,stage,value,closed_at,closed_reason,next_action,next_action_date,unread').order('created_at', { ascending: false });
   if (r.error) throw r.error;
   const L = r.data;
   const by = s => L.filter(l => l.status === s);
@@ -162,6 +168,7 @@ async function viewDashboard(v) {
   lost.forEach(l => { const k = l.closed_reason || 'No reason given'; reasons[k] = (reasons[k] || 0) + 1; });
   v.innerHTML = '<div class="top"><h1>Dashboard</h1></div>' +
     '<div class="grid4"><div class="stat"><b>' + nw.length + '</b><span>New, not picked up</span></div><div class="stat"><b>' + act.length + '</b><span>Active</span></div><div class="stat"><b>' + gbp(pipeline) + '</b><span>Active pipeline (ex VAT)</span></div><div class="stat"><b>' + won30.length + '</b><span>Won in last 30 days</span></div><div class="stat"><b>' + rate + '</b><span>Win rate (' + won.length + ' won, ' + lost.length + ' lost)</span></div></div>' +
+    (L.filter(l => l.unread).length ? '<div class="card"><h2>New replies</h2>' + leadTable(L.filter(l => l.unread)) + '</div>' : '') +
     (due.length ? '<div class="card"><h2>Needs action</h2>' + leadTable(due) + '</div>' : '') +
     '<div class="card"><h2>New leads</h2>' + leadTable(nw) + '</div>' +
     '<div class="card"><h2>Recently active</h2>' + leadTable(act.slice(0, 8)) + '</div><div class="card" style="max-width:520px"><h2>Why we lose</h2>' +
@@ -171,7 +178,7 @@ async function viewDashboard(v) {
 
 /* ---------- all leads ---------- */
 async function viewLeads(v) {
-  const r = await sb.from('leads').select('id,created_at,name,company,email,phone,vehicle_interest,status,stage,value,closed_reason,next_action,next_action_date').order('created_at', { ascending: false });
+  const r = await sb.from('leads').select('id,created_at,name,company,email,phone,vehicle_interest,status,stage,value,closed_reason,next_action,next_action_date,unread').order('created_at', { ascending: false });
   if (r.error) throw r.error;
   const L = r.data;
   v.innerHTML = '<div class="top"><h1>All leads <span class="muted small" id="cnt"></span></h1><button class="btn pri" id="addLead" type="button">Add lead</button></div>' +
@@ -222,15 +229,40 @@ function readLeadForm(root) {
 
 /* ---------- active board ---------- */
 async function viewActive(v) {
-  const r = await sb.from('leads').select('id,created_at,name,company,vehicle_interest,status,stage,value,next_action,next_action_date').in('status', ['new', 'active']).order('created_at', { ascending: true });
+  const r = await sb.from('leads').select('id,created_at,name,company,vehicle_interest,status,stage,value,next_action,next_action_date,unread').in('status', ['new', 'active']).order('created_at', { ascending: true });
   if (r.error) throw r.error;
   const cols = [['new', 'New']].concat(STAGES);
-  const card = l => '<a class="lcard" href="#/lead/' + l.id + '"><b>' + esc(l.name || 'Unknown') + '</b>' + (l.company ? '<span class="muted small">' + esc(l.company) + '</span><br>' : '') + '<span class="small">' + esc(l.vehicle_interest || '') + '</span>' + (l.value ? '<br><span class="small">' + gbp(l.value) + '</span>' : '') + (l.next_action ? '<br><span class="small ' + (isDue(l) ? 'due' : 'muted') + '">' + esc(l.next_action) + (l.next_action_date ? ' · ' + fmtDate(l.next_action_date) : '') + '</span>' : '') + '</a>';
+  const card = l => '<a class="lcard" href="#/lead/' + l.id + '"><b>' + esc(l.name || 'Unknown') + '</b>' + (l.unread ? ' <span class="pill reply">reply</span>' : '') + (l.company ? '<span class="muted small">' + esc(l.company) + '</span><br>' : '') + '<span class="small">' + esc(l.vehicle_interest || '') + '</span>' + (l.value ? '<br><span class="small">' + gbp(l.value) + '</span>' : '') + (l.next_action ? '<br><span class="small ' + (isDue(l) ? 'due' : 'muted') + '">' + esc(l.next_action) + (l.next_action_date ? ' · ' + fmtDate(l.next_action_date) : '') + '</span>' : '') + '</a>';
   v.innerHTML = '<div class="top"><h1>Active</h1><span class="muted">' + r.data.length + ' being worked on</span></div><div class="board">' +
     cols.map(c => {
       const items = r.data.filter(l => c[0] === 'new' ? l.status === 'new' : (l.status === 'active' && l.stage === c[0]));
       return '<div class="col"><h3>' + c[1] + '<span>' + items.length + '</span></h3>' + items.map(card).join('') + '</div>';
     }).join('') + '</div>';
+}
+
+/* ---------- unmatched inbox ---------- */
+async function viewUnmatched(v) {
+  const [r, ls] = await Promise.all([
+    sb.from('inbox').select('*').eq('handled', false).order('created_at', { ascending: false }),
+    sb.from('leads').select('id,name,company,email,vehicle_interest').order('created_at', { ascending: false })
+  ]);
+  if (r.error) throw r.error;
+  const leads = ls.data || [];
+  v.innerHTML = '<div class="top"><h1>Unmatched emails</h1></div><p class="muted">Emails that arrived at your reply address but could not be matched to a lead. Attach each to a lead, or dismiss it. A copy of each was also forwarded to your normal mailbox.</p>' +
+    (r.data.length ? r.data.map(m => '<div class="card" data-id="' + m.id + '"><div class="meta muted small">' + fmtDT(m.created_at) + ' · from ' + esc(m.from_name ? m.from_name + ' <' + m.from_email + '>' : m.from_email) + '</div><h2 style="margin:4px 0">' + esc(m.subject) + '</h2><pre style="white-space:pre-wrap;font:inherit;margin:0 0 12px">' + esc(m.body) + '</pre><div class="row"><select data-lead><option value="">Attach to lead…</option>' + leads.map(l => '<option value="' + l.id + '">' + esc((l.name || l.email || 'Unknown') + (l.company ? ' · ' + l.company : '') + (l.vehicle_interest ? ' · ' + l.vehicle_interest : '')) + '</option>').join('') + '</select><button class="btn pri sm" type="button" data-attach>Attach</button><button class="btn ghost sm" type="button" data-dismiss>Dismiss</button></div></div>').join('') : '<div class="empty">Nothing unmatched.</div>');
+  $$('[data-attach]', v).forEach(b => b.addEventListener('click', async () => {
+    const card = b.closest('[data-id]'), lid = $('[data-lead]', card).value; if (!lid) return toast('Choose a lead first', true);
+    const m = r.data.find(x => x.id === card.dataset.id);
+    const a = await sb.from('activities').insert({ lead_id: lid, type: 'email_in', subject: m.subject, body: m.body, meta: { from: m.from_email, from_name: m.from_name, email_id: m.email_id } });
+    if (a.error) return fail(a.error);
+    await sb.from('leads').update({ unread: true, last_inbound_at: new Date().toISOString() }).eq('id', lid);
+    await sb.from('inbox').update({ handled: true }).eq('id', m.id);
+    toast('Attached'); route();
+  }));
+  $$('[data-dismiss]', v).forEach(b => b.addEventListener('click', async () => {
+    const u = await sb.from('inbox').update({ handled: true }).eq('id', b.closest('[data-id]').dataset.id); if (u.error) return fail(u.error);
+    route();
+  }));
 }
 
 /* ---------- lead detail ---------- */
@@ -260,9 +292,10 @@ async function viewLead(v, id) {
     '<div class="card"><h2>Quotes</h2>' + (Q.length ? '<table><thead><tr><th>Number</th><th>Total inc VAT</th><th>Valid until</th><th></th></tr></thead><tbody>' + Q.map(q => '<tr><td>' + esc(q.number) + '<br><span class="muted small">' + fmtDate(q.created_at) + (q.sent_at ? ' · sent ' + fmtDate(q.sent_at) : '') + '</span></td><td>' + gbp(q.total) + '</td><td>' + fmtDate(q.valid_until) + '</td><td style="white-space:nowrap"><button class="btn ghost sm" type="button" data-dl="' + q.id + '">PDF</button> <button class="btn ghost sm" type="button" data-sendq="' + q.id + '">Email</button></td></tr>').join('') + '</tbody></table>' : '<div class="empty">No quotes yet.</div>') + '</div>' +
     '<div class="card"><h2>Partner prices</h2>' + (reqs.length ? reqs.map(rq => partnerBlock(rq)).join('') : '<div class="empty">No price requests sent yet.</div>') + '</div></div>' +
     '<div><div class="card"><h2>Timeline</h2><div class="field"><textarea id="noteText" placeholder="Add a note, e.g. phone call summary…" style="min-height:64px"></textarea></div><button class="btn ghost sm" type="button" id="addNote" style="margin-bottom:16px">Add note</button><ul class="tl">' +
-    (A.length ? A.map(a => '<li class="' + esc(a.type) + '"><div class="meta">' + fmtDT(a.created_at) + ' · ' + esc(labelType(a.type)) + (a.meta && a.meta.to ? ' · to ' + esc([].concat(a.meta.to).join(', ')) : '') + '</div>' + (a.subject ? '<b>' + esc(a.subject) + '</b>' : '') + (a.body ? '<pre>' + esc(a.body) + '</pre>' : '') + '</li>').join('') : '<li class="muted">Nothing yet.</li>') +
+    (A.length ? A.map(a => '<li class="' + esc(a.type) + '"><div class="meta">' + fmtDT(a.created_at) + ' · ' + esc(labelType(a.type)) + (a.meta && a.meta.to ? ' · to ' + esc([].concat(a.meta.to).join(', ')) : '') + (a.type === 'email_in' && a.meta && a.meta.from ? ' · from ' + esc(a.meta.from_name ? a.meta.from_name + ' <' + a.meta.from + '>' : a.meta.from) : '') + (a.type === 'email_in' && a.meta && a.meta.attachments && a.meta.attachments.length ? ' · attachments in Zoho: ' + esc(a.meta.attachments.join(', ')) : '') + '</div>' + (a.subject ? '<b>' + esc(a.subject) + '</b>' : '') + (a.body ? '<pre>' + esc(a.body) + '</pre>' : '') + '</li>').join('') : '<li class="muted">Nothing yet.</li>') +
     '</ul></div></div></div>';
 
+  if (lead.unread) sb.from('leads').update({ unread: false }).eq('id', id).then(() => refreshNavCount());
   const reload = () => route();
   const logStatus = (subject, body) => sb.from('activities').insert({ lead_id: id, type: 'status', subject, body: body || null });
 
@@ -319,7 +352,7 @@ async function viewLead(v, id) {
     if (u.error) return fail(u.error); toast('Saved'); reload();
   }));
 }
-const labelType = t => ({ enquiry: 'Enquiry', note: 'Note', email_out: 'Email sent', partner_request: 'Partner request', quote: 'Quote', status: 'Status' }[t] || t);
+const labelType = t => ({ enquiry: 'Enquiry', note: 'Note', email_out: 'Email sent', email_in: 'Reply received', partner_request: 'Partner request', quote: 'Quote', status: 'Status' }[t] || t);
 
 function partnerBlock(rq) {
   const rec = (rq.partner_request_recipients || []).slice().sort((a, b) => String(a.partners && a.partners.name).localeCompare(String(b.partners && b.partners.name)));

@@ -61,3 +61,12 @@ sent a test enquiry through and seen it appear and the alert email arrive.
 - Privacy: the panel stores customers' personal data in Supabase and sends email through Resend. Name both in the privacy policy.
 - Everything runs on free tiers at low volume.
 - Not built yet (next phases): orders and delivery tracking, finance referrals to the lender, invoices, supplier price history.
+
+## Inbound email (replies appear on the lead)
+
+1. Run `supabase/migration_inbound.sql` once in the Supabase SQL editor.
+2. Resend: Domains > add `reply.raadvans.com`, enable **Receiving**, add the MX record it shows to GoDaddy (host `reply`). Do not touch the MX records on the root domain.
+3. Resend: Webhooks > Add > URL `https://admin.raadvans.com/api/inbound`, event `email.received`. Copy the signing secret.
+4. Vercel env vars: `REPLY_DOMAIN` = `reply.raadvans.com`, `RESEND_WEBHOOK_SECRET` = the signing secret (secret). Redeploy.
+
+Every email sent from a lead then carries `lead-<id>@reply.raadvans.com` as its reply address. Replies are filed on that lead's timeline, flagged "reply", and a copy is forwarded to `MAIL_REPLY_TO`. Emails that match no lead go to **Unmatched**.

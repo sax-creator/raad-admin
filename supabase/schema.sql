@@ -136,6 +136,25 @@ drop policy if exists quotes_files_admin on storage.objects;
 create policy quotes_files_admin on storage.objects for all to authenticated
   using (bucket_id = 'quotes' and is_admin()) with check (bucket_id = 'quotes' and is_admin());
 
+-- ---------- inbound email (replies) ----------
+alter table leads add column if not exists unread boolean not null default false;
+alter table leads add column if not exists last_inbound_at timestamptz;
+
+create table if not exists inbox (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  email_id text unique,
+  from_email text,
+  from_name text,
+  to_addr text,
+  subject text,
+  body text,
+  handled boolean not null default false
+);
+alter table inbox enable row level security;
+drop policy if exists inbox_admin on inbox;
+create policy inbox_admin on inbox for all to authenticated using (is_admin()) with check (is_admin());
+
 -- ---------- starter content (edit all of this in the panel) ----------
 -- Dollar-quoted strings ($q$ ... $q$) so apostrophes and line breaks need no escaping.
 insert into settings (key, value) values
