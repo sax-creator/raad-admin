@@ -1,6 +1,4 @@
-// Public values only. The anon key is safe to expose: row level security keeps the data locked to admins.
-// Supabase dashboard > Project Settings > API.
 window.RAAD_CONFIG = {
-  supabaseUrl: "",
-  supabaseAnonKey: ""
+  supabaseUrl: "https://sfvwnnuqxwzbqblthwrr.supabase.co",
+  supabaseAnonKey: "sb_publishable_elogX-NhMGOcV2vO2bOGDg_Sgr2g3O3"
 };
