@@ -102,27 +102,47 @@ async function boot() {
 
 /* ---------- shell and router ---------- */
 const NAV = [['', 'Dashboard'], ['active', 'Pipeline'], ['leads', 'All leads'], ['unmatched', 'Unmatched'], ['partners', 'Partners'], ['templates', 'Templates'], ['settings', 'Settings']];
+const ICON = {
+  home: '<svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>',
+  pipe: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>',
+  leads: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.6 3.2-5.5 6.5-5.5s5.9 1.9 6.5 5.5"/><path d="M16 6.5a3 3 0 010 5.5M18.5 20c-.2-2.2-1.1-3.7-2.6-4.6"/></svg>',
+  partners: '<svg viewBox="0 0 24 24"><path d="M3 17V8l9-4 9 4v9l-9 4z"/><path d="M3 8l9 4 9-4M12 12v9"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg>'
+};
+const TABS = [['', 'Home', 'home'], ['active', 'Pipeline', 'pipe'], ['leads', 'Leads', 'leads'], ['partners', 'Partners', 'partners']];
 function renderShell() {
   app.innerHTML = '<div class="shell"><aside class="side"><div class="brand">Cockpit<span>.</span></div>' +
     NAV.map(n => '<a href="#/' + n[0] + '" data-nav="' + n[0] + '">' + n[1] + (n[0] === 'active' ? ' <span class="badge" id="navActive" hidden></span>' : '') + (n[0] === 'unmatched' ? ' <span class="badge" id="navUnm" hidden></span>' : '') + '</a>').join('') +
-    '<div class="foot">' + esc(me) + '<br><button class="btn ghost sm" id="signout" type="button" style="color:#fff;border-color:#4d6082">Sign out</button></div></aside><main id="view"></main></div>';
-  $('#signout').addEventListener('click', async () => { await sb.auth.signOut(); showLogin(); });
+    '<div class="foot">' + esc(me) + '<br><button class="btn ghost sm" id="signout" type="button" style="color:#fff;border-color:#4d6082">Sign out</button></div></aside><main id="view"></main></div>' +
+    '<nav class="tabbar">' + TABS.map(t => '<a href="#/' + t[0] + '" data-tab="' + t[0] + '">' + ICON[t[2]] + '<span>' + t[1] + '</span>' + (t[0] === 'active' ? '<i class="tdot" id="tabActive" hidden></i>' : '') + '</a>').join('') +
+    '<button type="button" id="moreBtn" data-tab="more">' + ICON.more + '<span>More</span><i class="tdot" id="tabMore" hidden></i></button></nav>' +
+    '<div class="moresheet" id="more" hidden><div class="mback" data-more-close></div><div class="mpanel"><a href="#/unmatched">Unmatched emails <span class="badge" id="moreUnm" hidden></span></a><a href="#/templates">Templates</a><a href="#/settings">Settings</a><div class="mme">' + esc(me) + '</div><button class="btn ghost" id="signout2" type="button">Sign out</button></div></div>';
+  const out = async () => { await sb.auth.signOut(); showLogin(); };
+  $('#signout').addEventListener('click', out); $('#signout2').addEventListener('click', out);
+  const more = $('#more');
+  $('#moreBtn').addEventListener('click', () => { more.hidden = !more.hidden; });
+  more.addEventListener('click', e => { if (e.target.closest('[data-more-close]') || e.target.closest('a')) more.hidden = true; });
 }
 async function refreshNavCount() {
   const el = $('#navActive'); if (!el) return;
   const r = await sb.from('leads').select('id', { count: 'exact', head: true }).in('status', ['new', 'active']);
   if (r.count) { el.textContent = r.count; el.hidden = false; } else el.hidden = true;
+  const ta = $('#tabActive'); if (ta) ta.hidden = !r.count;
   const u = $('#navUnm');
   if (u) {
     const x = await sb.from('inbox').select('id', { count: 'exact', head: true }).eq('handled', false);
     if (x.count) { u.textContent = x.count; u.hidden = false; } else u.hidden = true;
+    const mu = $('#moreUnm'), tm = $('#tabMore'); if (mu) { mu.textContent = x.count || ''; mu.hidden = !x.count; } if (tm) tm.hidden = !x.count;
   }
 }
 async function route() {
   if (!$('#view')) return;
   const parts = location.hash.replace(/^#\/?/, '').split('/');
   const key = parts[0] || '';
-  $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === (key === 'lead' ? 'active' : key)));
+  const navKey = key === 'lead' ? 'active' : key;
+  $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === navKey));
+  $$('[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === navKey || (a.dataset.tab === 'more' && ['unmatched', 'templates', 'settings'].includes(navKey))));
+  window.scrollTo(0, 0);
   const v = $('#view'); v.innerHTML = '<p class="muted">Loading…</p>';
   refreshNavCount();
   try {
@@ -136,6 +156,17 @@ async function route() {
     else if (key === 'settings') await viewSettings(v);
     else v.innerHTML = '<p>Page not found.</p>';
   } catch (e) { v.innerHTML = '<p class="err">Could not load this page: ' + esc(e.message) + '</p>'; console.error(e); }
+  stackTables(v);
+}
+function stackTables(root) {
+  $$('table', root).forEach(t => {
+    if (t.classList.contains('lines')) return;
+    const heads = $$('thead th', t).map(h => h.textContent.trim());
+    if (!heads.length) return;
+    t.classList.add('stack');
+    $$('tbody tr', t).forEach(tr => $$('td', tr).forEach((td, i) => { if (heads[i]) td.setAttribute('data-label', heads[i]); }));
+    const w = t.closest('.tablewrap'); if (w) w.classList.add('st');
+  });
 }
 window.addEventListener('hashchange', route);
 
@@ -248,7 +279,7 @@ async function viewActive(v) {
       (l.vehicle_interest ? '<div class="lc-veh">' + esc(l.vehicle_interest) + '</div>' : '') +
       '<div class="lc-chips">' + (l.value ? '<span class="chip val">' + gbp(l.value) + '</span>' : '') + (l.wants_finance ? '<span class="chip">Finance</span>' : '') +
       (l.next_action ? '<span class="chip ' + (due ? 'due' : '') + '">' + esc(l.next_action) + (l.next_action_date ? ' · ' + fmtDate(l.next_action_date) : '') + '</span>' : '') + '</div>' +
-      '<div class="lc-age">' + (ageDays(l.created_at) === 0 ? 'Today' : ageDays(l.created_at) + 'd old') + '</div></a>';
+      '<div class="lc-foot"><span class="lc-age">' + (ageDays(l.created_at) === 0 ? 'Today' : ageDays(l.created_at) + 'd old') + '</span><button type="button" class="mv" data-mv="' + l.id + '">Move</button></div></a>';
   };
 
   v.innerHTML = '<div class="top"><h1>Pipeline</h1><div class="bsum"><span><b>' + L.length + '</b> in play</span><span><b>' + gbp(total) + '</b> pipeline</span>' + (dueN ? '<span class="due"><b>' + dueN + '</b> need action</span>' : '') + '</div></div>' +
@@ -265,6 +296,25 @@ async function viewActive(v) {
     $$('.lcard', v).forEach(c => { c.style.display = !q || c.textContent.toLowerCase().includes(q) ? '' : 'none'; });
   });
 
+  async function moveLead(lead, to) {
+    try {
+      const upd = to === 'new' ? { status: 'new', stage: 'enquiry' } : { status: 'active', stage: to };
+      const u = await sb.from('leads').update(upd).eq('id', lead.id); if (u.error) throw u.error;
+      const ins = await sb.from('activities').insert({ lead_id: lead.id, type: 'status', subject: to === 'new' ? 'Moved back to New' : 'Stage: ' + stageName(to) });
+      if (ins.error) throw ins.error;
+      toast('Moved to ' + (cols.find(c => c[0] === to) || [0, to])[1]);
+      route();
+    } catch (err) { fail(err, 'Could not move'); route(); }
+  }
+  $$('[data-mv]', v).forEach(b => b.addEventListener('click', e => {
+    e.preventDefault(); e.stopPropagation();
+    const lead = L.find(l => l.id === b.dataset.mv); const cur = colOf(lead);
+    openModal('Move ' + (lead.name || lead.email || 'lead'), '<div class="movelist">' + cols.map(c => '<button type="button" class="mvopt' + (c[0] === cur ? ' cur' : '') + '" data-to="' + c[0] + '" style="--c:' + (STAGE_COL[c[0]] || '#999') + '"><i></i>' + c[1] + (c[0] === cur ? '<em>current</em>' : '') + '</button>').join('') + '<div class="mvend"><button type="button" class="btn good" data-end="won">Mark won</button><button type="button" class="btn bad" data-end="lost">Mark lost</button></div></div>', root => {
+      $$('[data-to]', root).forEach(x => x.addEventListener('click', () => { closeModal(); if (x.dataset.to !== cur) moveLead(lead, x.dataset.to); }));
+      $$('[data-end]', root).forEach(x => x.addEventListener('click', () => { closeModal(); closeLeadModal(lead, x.dataset.end, () => route()); }));
+    });
+  }));
+
   let dragId = null;
   const bar = $('#closebar', v);
   $$('.lcard', v).forEach(c => {
@@ -280,14 +330,7 @@ async function viewActive(v) {
       const id = dragId || e.dataTransfer.getData('text/plain'); const lead = L.find(l => l.id === id); if (!lead) return;
       if (z.dataset.close) return closeLeadModal(lead, z.dataset.close, () => route());
       const to = z.dataset.col; if (colOf(lead) === to) return;
-      try {
-        const upd = to === 'new' ? { status: 'new', stage: 'enquiry' } : { status: 'active', stage: to };
-        const u = await sb.from('leads').update(upd).eq('id', id); if (u.error) throw u.error;
-        const ins = await sb.from('activities').insert({ lead_id: id, type: 'status', subject: to === 'new' ? 'Moved back to New' : 'Stage: ' + stageName(to) });
-        if (ins.error) throw ins.error;
-        toast('Moved to ' + (cols.find(c => c[0] === to) || [0, to])[1]);
-        route();
-      } catch (err) { fail(err, 'Could not move'); route(); }
+      moveLead(lead, to);
     });
   });
 }
@@ -339,7 +382,7 @@ async function viewLead(v, id) {
 
   v.innerHTML = '<div class="top"><div><a href="#/leads" class="small">← All leads</a><h1>' + esc(lead.name || lead.email || 'Lead') + ' ' + pill(lead) + '</h1><span class="muted small">Received ' + fmtDT(lead.created_at) + ' · ' + esc(lead.source || '') + (lead.wants_finance ? ' · wants finance' : '') + '</span></div></div>' +
     '<div class="actions">' +
-    '<button class="btn" type="button" id="aEmail">Email</button><button class="btn" type="button" id="aPartner">Ask partners for prices</button><button class="btn" type="button" id="aQuote">New quote</button>' +
+    '<button class="btn" type="button" id="aEmail">Email</button>' + phoneLinks(lead.phone) + '<button class="btn" type="button" id="aPartner">Ask partners for prices</button><button class="btn" type="button" id="aQuote">New quote</button>' +
     (lead.status === 'new' ? '<button class="btn ghost" type="button" id="aStart">Start working</button>' : '') +
     (open ? '<button class="btn good" type="button" id="aWon">Mark won</button><button class="btn bad" type="button" id="aLost">Mark lost</button>' : '<button class="btn ghost" type="button" id="aReopen">Reopen</button>') +
     '</div>' + closedBox +
@@ -428,6 +471,12 @@ function tlItem(a, open, pn) {
     (m.cc && m.cc.length ? '<div class="th">Cc ' + esc([].concat(m.cc).join(', ')) + '</div>' : '') +
     (files.length ? '<div class="th">' + files.map(f => '<span class="chip">' + esc(f) + '</span>').join(' ') + (a.type === 'email_in' ? ' <span class="muted small">(attachments are in your Zoho copy)</span>' : '') + '</div>' : '') +
     '<pre>' + esc(body) + '</pre></div></details>';
+}
+function phoneLinks(phone) {
+  const raw = String(phone || '').trim(); if (!raw) return '';
+  let d = raw.replace(/[^\d+]/g, '');
+  let intl = d.startsWith('+') ? d.slice(1) : d.startsWith('00') ? d.slice(2) : d.startsWith('0') ? '44' + d.slice(1) : d;
+  return '<a class="btn ghost" href="tel:+' + intl + '">Call</a><a class="btn ghost" href="https://wa.me/' + intl + '" target="_blank" rel="noopener">WhatsApp</a>';
 }
 const labelType = t => ({ enquiry: 'Enquiry', note: 'Note', email_out: 'Email sent', email_in: 'Reply received', partner_request: 'Partner request', quote: 'Quote', status: 'Status' }[t] || t);
 
@@ -565,7 +614,7 @@ async function partnerModal(lead, done) {
 function quoteModal(lead, reqs, quotes, done) {
   const vatRate = Number(settings.vat_rate || 20);
   const lines = [{ description: lead.vehicle_interest || 'Vehicle', qty: 1, unit: lead.value != null ? lead.value : '' }, { description: 'Delivery, registration and handover on the Isle of Man', qty: 1, unit: 0 }];
-  const lineRow = (l, i) => '<tr data-i="' + i + '"><td><input data-k="description" value="' + esc(l.description) + '"></td><td style="width:70px"><input data-k="qty" inputmode="decimal" value="' + esc(l.qty) + '"></td><td style="width:120px"><input data-k="unit" inputmode="decimal" value="' + esc(l.unit) + '"></td><td style="width:34px"><button class="btn ghost sm" type="button" data-rm="' + i + '">×</button></td></tr>';
+  const lineRow = (l, i) => '<tr data-i="' + i + '"><td><input data-k="description" placeholder="Description" value="' + esc(l.description) + '"></td><td style="width:70px"><input data-k="qty" placeholder="Qty" inputmode="decimal" value="' + esc(l.qty) + '"></td><td style="width:120px"><input data-k="unit" placeholder="Unit £" inputmode="decimal" value="' + esc(l.unit) + '"></td><td style="width:34px"><button class="btn ghost sm" type="button" data-rm="' + i + '">×</button></td></tr>';
   openModal('New quote', 
     '<div class="field"><label>Vehicle description</label><input id="qV" value="' + esc(lead.vehicle_interest) + '"></div>' +
     '<div class="field"><label>Lines (prices excluding VAT)</label><table class="lines"><thead><tr><th>Description</th><th>Qty</th><th>Unit £</th><th></th></tr></thead><tbody id="qL"></tbody></table><button class="btn ghost sm" type="button" id="qAdd">Add line</button></div>' +
