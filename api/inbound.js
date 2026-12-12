@@ -84,9 +84,14 @@ async function handle(event, deps) {
   // which lead? 1) the per-lead reply address  2) same sender email as a known lead
   const addrs = [].concat(d.to || [], d.cc || [], d.received_for || [], mail.to || []).join(' ').toLowerCase();
   let leadId = null;
-  const m = addrs.match(new RegExp('lead-(' + UUID + ')@'));
+  const m = addrs.match(new RegExp('lead-(' + UUID + ')@'));      // older long form
   if (m) {
     const l = await D.db('leads?select=id&id=eq.' + m[1]);
+    if (l && l.length) leadId = l[0].id;
+  }
+  const sm = !leadId && addrs.match(/lead-([0-9a-f]{6})@/);       // short reference
+  if (sm) {
+    const l = await D.db('leads?select=id&ref=eq.' + sm[1]);
     if (l && l.length) leadId = l[0].id;
   }
   if (!leadId && from.email) {

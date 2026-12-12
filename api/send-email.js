@@ -26,7 +26,12 @@ module.exports = async (req, res) => {
     // Replies come back to a per-lead address (lead-<id>@REPLY_DOMAIN) so they land on the lead's timeline.
     const leadOk = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(d.lead_id || ''));
     const replyDomain = (process.env.REPLY_DOMAIN || '').trim();
-    const replyTo = leadOk && replyDomain ? 'lead-' + String(d.lead_id).toLowerCase() + '@' + replyDomain : undefined;
+    let replyTo;
+    if (leadOk && replyDomain) {
+      let code = String(d.lead_id).toLowerCase();               // long form works too, if the short ref is not set up yet
+      try { const l = await db('leads?select=ref&id=eq.' + code); if (l && l[0] && l[0].ref) code = l[0].ref; } catch (e) { /* migration not run yet */ }
+      replyTo = 'RAAD Vans <lead-' + code + '@' + replyDomain + '>';
+    }
     const sent = await sendMail({ to, cc, subject, text, attachments, replyTo });
 
     if (d.lead_id) {

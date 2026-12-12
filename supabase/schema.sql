@@ -155,6 +155,12 @@ alter table inbox enable row level security;
 drop policy if exists inbox_admin on inbox;
 create policy inbox_admin on inbox for all to authenticated using (is_admin()) with check (is_admin());
 
+-- short reference per lead, used in the reply address (lead-<ref>@reply...)
+alter table leads add column if not exists ref text;
+update leads set ref = substr(md5(id::text), 1, 6) where ref is null;
+alter table leads alter column ref set default substr(md5(gen_random_uuid()::text), 1, 6);
+create unique index if not exists leads_ref_idx on leads (ref);
+
 -- ---------- starter content (edit all of this in the panel) ----------
 -- Dollar-quoted strings ($q$ ... $q$) so apostrophes and line breaks need no escaping.
 insert into settings (key, value) values
