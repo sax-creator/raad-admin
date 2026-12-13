@@ -228,3 +228,4 @@ dialog .x{border:0;background:none;font-size:26px;line-height:1;cursor:pointer;c
 .chip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;color:inherit}
 .chip.on{background:#1b2a41;color:#fff;border-color:#1b2a41}.chip.on .muted{color:#c9d3e3}
 @media(max-width:820px){.chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}.chip{flex:0 0 auto}}
+.ofac{margin-bottom:8px}.ofac .chips{margin:4px 0 0}.osum{margin:12px 0 8px;padding:10px 12px;background:#f3f6fb;border-radius:8px;font-size:14px}

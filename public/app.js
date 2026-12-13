@@ -438,6 +438,7 @@ async function viewLead(v, id) {
     const u = await sb.from('leads').update({ status: 'active', closed_at: null, closed_reason: null, closed_note: null }).eq('id', id); if (u.error) return fail(u.error);
     await logStatus('Reopened'); reload();
   });
+  const aOpts = $('#aOpts', v); if (aOpts) aOpts.addEventListener('click', () => optionsModal(lead, MARKET));
   $('#aEmail', v).addEventListener('click', () => emailModal(lead, Q, null, reload));
   $('#aPartner', v).addEventListener('click', () => partnerModal(lead, reload));
   $('#aQuote', v).addEventListener('click', () => quoteModal(lead, reqs, Q, reload));
@@ -768,7 +769,7 @@ function marketCard(lead) {
   const m = matchMarket(lead.vehicle_interest, MARKET);
   const body = (m.own ? marketLines(m.own) : '') + (m.own ? '' : m.specs.map(specLines).join(''));
   return '<div class="card"><h2>Market price</h2>' + (body || '<div class="empty" style="padding:10px">No close match for “' + esc(lead.vehicle_interest || 'this vehicle') + '” in the price watch. <a href="#/market">Search the market</a></div>') +
-    '<div class="small muted" style="margin-top:8px">Ex VAT, new and pre-registered · price watch updated ' + ago(MARKET.updated) + ' · <a href="#/market">Search market</a></div></div>';
+    '<div class="small muted" style="margin-top:8px">Ex VAT, new and pre-registered · price watch updated ' + ago(MARKET.updated) + ' · <a href="#/market">Search market</a></div>' + (modelFor(lead.vehicle_interest, MARKET) ? '<button class="btn sm" type="button" id="aOpts" style="margin-top:10px">Explore all options &amp; prices</button>' : '') + '</div>';
 }
 const MAKES = ['Mercedes-Benz', 'Land Rover', 'Volkswagen', 'Citroen', 'Vauxhall', 'Peugeot', 'Renault', 'Toyota', 'Nissan', 'Ford', 'Fiat', 'Kia', 'Isuzu', 'Mitsubishi', 'Maxus', 'Iveco'];
 const mkBrand = t => { const x = String(t || '').replace('Citroën', 'Citroen'); return MAKES.find(m => x.toLowerCase().startsWith(m.toLowerCase())) || (x.split(' ')[0] || 'Other'); };
@@ -779,6 +780,67 @@ const SIZE_RULES = [
   ['Large vans', /\b(relay|boxer|master|movano|interstar|sprinter|crafter|ducato|transit|daily|nv400|deliver)\b/]
 ];
 const mkSize = t => { const x = String(t || '').toLowerCase().replace('citroën', 'citroen'); const r = SIZE_RULES.find(r => r[1].test(x)); return r ? r[0] : 'Other'; };
+
+/* ---------- options explorer: every spec of a model, narrowed by what the customer wants ---------- */
+function modelFor(text, mk) {
+  const t = String(text || '').toLowerCase().replace('citroën', 'citroen');
+  const models = Array.from(new Set(mk.specs.filter(x => x.tr !== undefined).map(x => x.make + '|' + x.model)));
+  const hit = (a, b) => models.filter(m => { const [mak, mod] = m.split('|'); return a ? t.includes((mak + ' ' + mod).toLowerCase()) : t.includes(mod.toLowerCase()); })
+    .sort((x, y) => y.length - x.length)[0];
+  const m = hit(true) || hit(false);
+  return m ? { make: m.split('|')[0], model: m.split('|')[1] } : null;
+}
+const FACETS = [
+  ['au', 'Gearbox', x => x.au ? 'Automatic' : 'Manual'],
+  ['tr', 'Trim', x => (x.tr || '').replace(/\b\w/g, c => c.toUpperCase())],
+  ['ln', 'Length', x => x.ln ? 'L' + x.ln : ''],
+  ['ht', 'Height', x => x.ht ? 'H' + x.ht : ''],
+  ['bd', 'Body', x => ({ panel: 'Panel van', crew: 'Crew cab', tipper: 'Tipper', dropside: 'Dropside', chassis: 'Chassis cab' }[x.bd] || x.bd)],
+  ['pw', 'Power', x => x.pw ? x.pw + 'PS' : ''],
+  ['fu', 'Fuel', x => x.fu || '']
+];
+function optionsModal(lead, mk) {
+  const mm = modelFor(lead.vehicle_interest, mk);
+  const specs = mk.specs.filter(x => x.make === mm.make && x.model === mm.model && x.listAt);
+  const m0 = matchMarket(lead.vehicle_interest, mk);
+  const ref = m0.own ? { label: m0.own.t, price: m0.own.p } : m0.specs[0] ? { label: m0.specs[0].l, price: m0.specs[0].listAt } : null;
+  const sel = {};
+  const html = '<div class="help">All ' + esc(mm.make + ' ' + mm.model) + ' specs currently advertised, ex VAT. Tap what the customer wants and the list narrows. Each button shows the cheapest price with that option and what it adds over the cheapest option. Pick the other things they want first (for example diesel, L1) and the differences become like-for-like.</div><div id="ox"></div>';
+  openModal(mm.make + ' ' + mm.model + ' options', html, root => {
+    const draw = () => {
+      const ok = (x, skip) => FACETS.every(f => f[0] === skip || sel[f[0]] === undefined || f[2](x) === sel[f[0]]);
+      const hits = specs.filter(x => ok(x));
+      let out = '';
+      FACETS.forEach(f => {
+        const vals = Array.from(new Set(specs.map(f[2]).filter(Boolean)));
+        if (vals.length < 2) return;
+        const from = {};
+        vals.forEach(val => { const pool = specs.filter(x => ok(x, f[0]) && f[2](x) === val); if (pool.length) from[val] = Math.min.apply(null, pool.map(x => x.listAt)); });
+        const keys = Object.keys(from).sort((a, b) => from[a] - from[b]);
+        if (!keys.length) return;
+        const base = from[keys[0]];
+        out += '<div class="ofac"><div class="small muted">' + f[1] + '</div><div class="chips">' +
+          keys.map(k => '<button type="button" class="chip' + (sel[f[0]] === k ? ' on' : '') + '" data-f="' + f[0] + '" data-v="' + esc(k) + '">' + esc(k) + ' <span class="muted">' + gbp(from[k]) + (from[k] > base ? ' (+' + (from[k] - base).toLocaleString('en-GB') + ')' : '') + '</span></button>').join('') + '</div></div>';
+      });
+      const lo = hits.length ? Math.min.apply(null, hits.map(x => x.listAt)) : null, hi = hits.length ? Math.max.apply(null, hits.map(x => x.listAt)) : null;
+      const diff = p => ref ? (p < ref.price ? '<span class="ok">£' + (ref.price - p).toLocaleString('en-GB') + ' less</span>' : p > ref.price ? '<span class="err" style="display:inline;margin:0">£' + (p - ref.price).toLocaleString('en-GB') + ' more</span>' : 'same') : '';
+      out += '<div class="osum">' + (hits.length ? '<b>' + hits.length + ' spec' + (hits.length > 1 ? 's' : '') + ' match</b> · indicative ' + gbp(lo) + (hi !== lo ? ' to ' + gbp(hi) : '') + (ref && lo < ref.price ? ' · cheapest is <span class="ok">£' + (ref.price - lo).toLocaleString('en-GB') + ' less</span> than ' + esc(ref.label) + ' (' + gbp(ref.price) + ')' : '') : 'Nothing matches that combination.') + '</div>' +
+        (Object.keys(sel).length ? '<button type="button" class="btn ghost sm" id="oReset">Clear choices</button>' : '') +
+        '<div class="tablewrap" style="margin-top:10px"><table><thead><tr><th>Spec</th><th>Indicative</th><th>Vs selected</th><th>Vans</th></tr></thead><tbody>' +
+        hits.sort((a, b) => a.listAt - b.listAt).slice(0, 40).map(x => '<tr><td>' + esc(x.l) + '</td><td><b>' + gbp(x.listAt) + '</b><br><span class="small muted">cheapest ' + dealerLink(x.minD, x.minU) + '</span></td><td>' + diff(x.listAt) + '</td><td>' + x.n + '</td></tr>').join('') + '</tbody></table></div>' +
+        '<div class="small muted" style="margin-top:8px">Indicative = cheapest advertised + your £' + mk.buffer + ' buffer, ex VAT. Specs with no trim named in the adverts are left out.</div>';
+      $('#ox', root).innerHTML = out; stackTables(root);
+    };
+    root.onclick = e => {
+      const b = e.target.closest('.chip'), r = e.target.closest('#oReset');
+      if (r) { Object.keys(sel).forEach(k => delete sel[k]); return draw(); }
+      if (!b || b.dataset.f === undefined) return;
+      if (sel[b.dataset.f] === b.dataset.v) delete sel[b.dataset.f]; else sel[b.dataset.f] = b.dataset.v;
+      draw();
+    };
+    draw();
+  });
+}
 async function viewMarket(v) {
   const mk = await loadMarket();
   if (!mk) { v.innerHTML = '<div class="top"><h1>Market prices</h1></div><div class="card"><div class="empty">No market data yet. It arrives after the next price watch run once it is connected (see README).</div></div>'; return; }
