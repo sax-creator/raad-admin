@@ -46,7 +46,7 @@ tr.link{cursor:pointer}tr.link:hover{background:#faf8f4}
 .pill.reply{background:var(--brick);color:#1b2433}.pill.won{background:#d7f0e0;color:#14663a}.pill.lost{background:#f6dad7;color:#8a2a21}
 .muted{color:var(--mute)}.small{font-size:13px}
 .cols2{display:grid;gap:18px;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
-.actions{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.actions{display:flex;gap:28px;flex-wrap:wrap;margin-bottom:18px;align-items:flex-end}
 .empty{padding:26px;text-align:center;color:var(--mute)}
 .login{max-width:360px;margin:12vh auto;background:#fff;border:1px solid var(--line);border-radius:10px;padding:26px}
 .login h1{margin-bottom:16px}
@@ -159,8 +159,9 @@ dialog .x{border:0;background:none;font-size:26px;line-height:1;cursor:pointer;c
   .row{grid-template-columns:1fr}
   .cols2{grid-template-columns:minmax(0,1fr);gap:0}
   .cols2>div:nth-child(2){order:-1}
-  .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .actions .btn{width:100%}
+  .actions{display:grid;grid-template-columns:1fr;gap:14px}
+  .abtns{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr))}
+  .abtns .btn{width:100%;padding:10px 8px}
   .bsum{flex-wrap:wrap;gap:6px 14px;font-size:13px}
 
   /* tab bar */
@@ -229,3 +230,12 @@ dialog .x{border:0;background:none;font-size:26px;line-height:1;cursor:pointer;c
 .chip.on{background:#1b2a41;color:#fff;border-color:#1b2a41}.chip.on .muted{color:#c9d3e3}
 @media(max-width:820px){.chips{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}.chip{flex:0 0 auto}}
 .ofac{margin-bottom:8px}.ofac .chips{margin:4px 0 0}.osum{margin:12px 0 8px;padding:10px 12px;background:#f3f6fb;border-radius:8px;font-size:14px}
+
+.agrp{display:grid;gap:6px}
+.agl{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mute,#6b7280)}
+.abtns{display:flex;background:#fff;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.abtns .btn{border:0;border-radius:0;background:transparent;color:var(--ink);font-weight:600}
+.abtns .btn+.btn{border-left:1px solid var(--line)}
+.abtns .btn:hover{background:#f3f1ec}
+.abtns .btn.won{color:var(--ok)}.abtns .btn.lost{color:var(--bad)}
+.abtns .btn.won::before,.abtns .btn.lost::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}

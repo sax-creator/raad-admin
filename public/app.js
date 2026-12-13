@@ -384,9 +384,11 @@ async function viewLead(v, id) {
 
   v.innerHTML = '<div class="top"><div><a href="#/leads" class="small">← All leads</a><h1>' + esc(lead.name || lead.email || 'Lead') + ' ' + pill(lead) + '</h1><span class="muted small">Received ' + fmtDT(lead.created_at) + ' · ' + esc(lead.source || '') + (lead.wants_finance ? ' · wants finance' : '') + '</span></div></div>' +
     '<div class="actions">' +
-    '<button class="btn" type="button" id="aEmail">Email</button>' + phoneLinks(lead.phone) + '<button class="btn" type="button" id="aPartner">Ask partners for prices</button><button class="btn" type="button" id="aQuote">New quote</button>' +
-    (lead.status === 'new' ? '<button class="btn ghost" type="button" id="aStart">Start working</button>' : '') +
-    (open ? '<button class="btn good" type="button" id="aWon">Mark won</button><button class="btn bad" type="button" id="aLost">Mark lost</button>' : '<button class="btn ghost" type="button" id="aReopen">Reopen</button>') +
+    actGroup('Contact lead', '<button class="btn ghost" type="button" id="aEmail">Email</button>' + phoneLinks(lead.phone)) +
+    actGroup('Contact partners', '<button class="btn ghost" type="button" id="aPartner">Ask for prices</button>') +
+    actGroup('Deal update', '<button class="btn ghost" type="button" id="aQuote">New quote</button>' +
+      (lead.status === 'new' ? '<button class="btn ghost" type="button" id="aStart">Start working</button>' : '') +
+      (open ? '<button class="btn ghost won" type="button" id="aWon">Mark won</button><button class="btn ghost lost" type="button" id="aLost">Mark lost</button>' : '<button class="btn ghost" type="button" id="aReopen">Reopen</button>')) +
     '</div>' + closedBox +
     '<div class="cols2"><div><div class="card"><h2>Details</h2>' +
     (open ? '<div class="field"><label>Stage</label><select id="stageSel">' + STAGES.map(s => '<option value="' + s[0] + '"' + (lead.stage === s[0] ? ' selected' : '') + '>' + s[1] + '</option>').join('') + '</select></div>' : '') +
@@ -475,6 +477,7 @@ function tlItem(a, open, pn) {
     (files.length ? '<div class="th">' + files.map(f => '<span class="chip">' + esc(f) + '</span>').join(' ') + (a.type === 'email_in' ? ' <span class="muted small">(attachments are in your Zoho copy)</span>' : '') + '</div>' : '') +
     '<pre>' + esc(body) + '</pre></div></details>';
 }
+const actGroup = (label, html) => '<div class="agrp"><span class="agl">' + label + '</span><div class="abtns">' + html + '</div></div>';
 function phoneLinks(phone) {
   const raw = String(phone || '').trim(); if (!raw) return '';
   let d = raw.replace(/[^\d+]/g, '');
