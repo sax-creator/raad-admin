@@ -770,20 +770,46 @@ function marketCard(lead) {
   return '<div class="card"><h2>Market price</h2>' + (body || '<div class="empty" style="padding:10px">No close match for “' + esc(lead.vehicle_interest || 'this vehicle') + '” in the price watch. <a href="#/market">Search the market</a></div>') +
     '<div class="small muted" style="margin-top:8px">Ex VAT, new and pre-registered · price watch updated ' + ago(MARKET.updated) + ' · <a href="#/market">Search market</a></div></div>';
 }
+const MAKES = ['Mercedes-Benz', 'Land Rover', 'Volkswagen', 'Citroen', 'Vauxhall', 'Peugeot', 'Renault', 'Toyota', 'Nissan', 'Ford', 'Fiat', 'Kia', 'Isuzu', 'Mitsubishi', 'Maxus', 'Iveco'];
+const mkBrand = t => { const x = String(t || '').replace('Citroën', 'Citroen'); return MAKES.find(m => x.toLowerCase().startsWith(m.toLowerCase())) || (x.split(' ')[0] || 'Other'); };
+const SIZE_RULES = [
+  ['Pick-ups & 4x4', /\b(ranger|hilux|land cruiser|defender|discovery|l200|navara|amarok|d-max|dmax)\b/],
+  ['Small vans', /\b(berlingo|e-?partner|partner|combo|kangoo|transit connect|transit courier|e-transit courier|proace city|caddy|townstar|citan|doblo|express)\b/],
+  ['Medium vans', /\b(e-?dispatch|dispatch|e-?expert|expert|transit custom|e-transit custom|vivaro|trafic|primastar|vito|transporter|proace|scudo|e-?vivaro)\b/],
+  ['Large vans', /\b(relay|boxer|master|movano|interstar|sprinter|crafter|ducato|transit|daily|nv400|deliver)\b/]
+];
+const mkSize = t => { const x = String(t || '').toLowerCase().replace('citroën', 'citroen'); const r = SIZE_RULES.find(r => r[1].test(x)); return r ? r[0] : 'Other'; };
 async function viewMarket(v) {
   const mk = await loadMarket();
   if (!mk) { v.innerHTML = '<div class="top"><h1>Market prices</h1></div><div class="card"><div class="empty">No market data yet. It arrives after the next price watch run once it is connected (see README).</div></div>'; return; }
+  mk.own.forEach(o => { o._b = mkBrand(o.t); o._s = mkSize(o.t); });
+  mk.specs.forEach(x => { x._b = mkBrand(x.l); x._s = mkSize(x.l); });
+  const SIZES = ['Small vans', 'Medium vans', 'Large vans', 'Pick-ups & 4x4', 'Other'];
+  const all = mk.specs.concat(mk.own);
+  const brands = Array.from(new Set(all.map(x => x._b))).sort();
+  let fs = '', fb = '';
+  const cnt = (key, val) => mk.specs.filter(x => x[key] === val).length;
+  const chips = (arr, key, cur) => '<button type="button" class="chip' + (cur === '' ? ' on' : '') + '" data-' + key + '="">All</button>' + arr.filter(a => cnt(key === 'sz' ? '_s' : '_b', a)).map(a => '<button type="button" class="chip' + (cur === a ? ' on' : '') + '" data-' + key + '="' + esc(a) + '">' + esc(a) + ' <span class="muted">' + cnt(key === 'sz' ? '_s' : '_b', a) + '</span></button>').join('');
   v.innerHTML = '<div class="top"><div><h1>Market prices</h1><span class="muted small">Ex VAT · updated ' + ago(mk.updated) + ' · list-at includes your £' + mk.buffer + ' buffer</span></div></div>' +
+    '<div class="chips" id="cSz"></div><div class="chips" id="cBr"></div>' +
     '<div class="row" style="margin-bottom:14px"><input id="mq" placeholder="Search make, model, trim… e.g. transit custom limited"></div>' +
-    '<div class="card"><h2>Your vans vs the market</h2><div id="mOwn"></div></div><div class="card"><h2>Every spec in the market</h2><div id="mSpec"></div></div>';
+    '<div class="card"><h2>Your vans vs the market</h2><div id="mOwn"></div></div><div class="card"><h2 id="mSpecH">Every spec in the market</h2><div id="mSpec"></div></div>';
   const draw = () => {
+    $('#cSz', v).innerHTML = chips(SIZES, 'sz', fs); $('#cBr', v).innerHTML = chips(brands, 'br', fb);
     const q = mtok($('#mq', v).value);
-    const f = (label) => !q.length || q.every(x => mtok(label).includes(x) || String(label).toLowerCase().includes(x));
-    const own = mk.own.filter(o => f(o.t)), sp = mk.specs.filter(x => f(x.l));
-    $('#mOwn', v).innerHTML = own.length ? '<div class="tablewrap"><table><thead><tr><th>Van</th><th>You</th><th>Cheapest</th><th>Median</th><th>Rank</th></tr></thead><tbody>' + own.map(o => '<tr><td>' + esc(o.t) + '</td><td>' + gbp(o.p) + '</td><td>' + gbp(o.min) + '<br><span class="small muted">' + dealerLink(o.minD, o.minU) + '</span></td><td>' + gbp(o.med) + '</td><td>' + (o.rank ? o.rank + ' of ' + o.of : '–') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">No match.</div>';
-    $('#mSpec', v).innerHTML = sp.length ? '<div class="tablewrap"><table><thead><tr><th>Spec</th><th>Cheapest</th><th>Median</th><th>List at</th><th>Vans / sellers</th></tr></thead><tbody>' + sp.slice(0, 60).map(x => '<tr><td>' + esc(x.l) + '</td><td>' + gbp(x.min) + '<br><span class="small muted">' + dealerLink(x.minD, x.minU) + '</span></td><td>' + gbp(x.med) + '</td><td>' + gbp(x.listAt) + '</td><td>' + x.n + ' / ' + x.sellers + '</td></tr>').join('') + '</tbody></table></div>' + (sp.length > 60 ? '<div class="small muted" style="margin-top:8px">Showing 60 of ' + sp.length + ' - narrow the search.</div>' : '') : '<div class="empty">No match.</div>';
+    const f = (label, x) => (!fs || x._s === fs) && (!fb || x._b === fb) && (!q.length || q.every(t => String(label).toLowerCase().includes(t)));
+    const own = mk.own.filter(o => f(o.t, o)), sp = mk.specs.filter(x => f(x.l, x));
+    $('#mSpecH', v).textContent = (fb || fs ? [fb, fs].filter(Boolean).join(' · ') + ' · ' : 'Every spec in the market · ') + sp.length + ' specs';
+    $('#mOwn', v).innerHTML = own.length ? '<div class="tablewrap"><table><thead><tr><th>Van</th><th>You</th><th>Cheapest</th><th>Median</th><th>Rank</th></tr></thead><tbody>' + own.map(o => '<tr><td>' + esc(o.t) + '</td><td>' + gbp(o.p) + '</td><td>' + gbp(o.min) + '<br><span class="small muted">' + dealerLink(o.minD, o.minU) + '</span></td><td>' + gbp(o.med) + '</td><td>' + (o.rank ? o.rank + ' of ' + o.of : '–') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">None of your vans match.</div>';
+    sp.sort((a, b) => a.min - b.min);
+    $('#mSpec', v).innerHTML = sp.length ? '<div class="tablewrap"><table><thead><tr><th>Spec</th><th>Cheapest</th><th>Median</th><th>List at</th><th>Vans / sellers</th></tr></thead><tbody>' + sp.slice(0, 80).map(x => '<tr><td>' + esc(x.l) + '</td><td>' + gbp(x.min) + '<br><span class="small muted">' + dealerLink(x.minD, x.minU) + '</span></td><td>' + gbp(x.med) + '</td><td>' + gbp(x.listAt) + '</td><td>' + x.n + ' / ' + x.sellers + '</td></tr>').join('') + '</tbody></table></div>' + (sp.length > 80 ? '<div class="small muted" style="margin-top:8px">Showing the 80 cheapest of ' + sp.length + ' - narrow the filters.</div>' : '') : '<div class="empty">No match.</div>';
     stackTables(v);
   };
+  v.addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    if ('sz' in b.dataset) fs = b.dataset.sz; else fb = b.dataset.br;
+    draw();
+  });
   $('#mq', v).addEventListener('input', draw); draw();
 }
 
