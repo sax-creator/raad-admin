@@ -216,3 +216,10 @@ dialog .x{border:0;background:none;font-size:26px;line-height:1;cursor:pointer;c
   #toast{bottom:calc(84px + env(safe-area-inset-bottom))}
   .login{margin:8vh auto;width:92%}
 }
+
+.mk{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;background:#fff}
+.mkh{font-weight:600;margin-bottom:8px}
+.mkg{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:6px}
+.mkg div{display:flex;flex-direction:column}.mkg b{font-size:15px}
+.ok{color:#1f7a45}
+@media(max-width:820px){.mkg{grid-template-columns:repeat(2,minmax(0,1fr))}}

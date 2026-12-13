@@ -70,3 +70,12 @@ sent a test enquiry through and seen it appear and the alert email arrive.
 4. Vercel env vars: `REPLY_DOMAIN` = `reply.raadvans.com`, `RESEND_WEBHOOK_SECRET` = the signing secret (secret). Redeploy.
 
 Every email sent from a lead then carries `lead-<id>@reply.raadvans.com` as its reply address. Replies are filed on that lead's timeline, flagged "reply", and a copy is forwarded to `MAIL_REPLY_TO`. Emails that match no lead go to **Unmatched**.
+
+## Market prices (from the price watch)
+
+The price watch (sax-creator/raad-pricewatch) sends a market snapshot to `/api/market` after each run. Cockpit shows it on every lead (**Market price** card, matched on the "vehicle interested in" text) and on the **Market** page.
+
+1. Run `supabase/migration_market.sql` in the Supabase SQL editor.
+2. In the Vercel project add `MARKET_TOKEN` (a long random string, mark as sensitive) and redeploy.
+3. In the raad-pricewatch GitHub repo add Actions secrets `COCKPIT_MARKET_URL` = `https://admin.raadvans.com/api/market` and `COCKPIT_MARKET_TOKEN` = the same string.
+4. Run the "Price watch" workflow once (task `scrape`) to send the first snapshot.

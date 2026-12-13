@@ -101,7 +101,7 @@ async function boot() {
 }
 
 /* ---------- shell and router ---------- */
-const NAV = [['', 'Dashboard'], ['active', 'Pipeline'], ['leads', 'All leads'], ['unmatched', 'Unmatched'], ['partners', 'Partners'], ['templates', 'Templates'], ['settings', 'Settings']];
+const NAV = [['', 'Dashboard'], ['active', 'Pipeline'], ['leads', 'All leads'], ['unmatched', 'Unmatched'], ['market', 'Market'], ['partners', 'Partners'], ['templates', 'Templates'], ['settings', 'Settings']];
 const ICON = {
   home: '<svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>',
   pipe: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>',
@@ -116,7 +116,7 @@ function renderShell() {
     '<div class="foot">' + esc(me) + '<br><button class="btn ghost sm" id="signout" type="button" style="color:#fff;border-color:#4d6082">Sign out</button></div></aside><main id="view"></main></div>' +
     '<nav class="tabbar">' + TABS.map(t => '<a href="#/' + t[0] + '" data-tab="' + t[0] + '">' + ICON[t[2]] + '<span>' + t[1] + '</span>' + (t[0] === 'active' ? '<i class="tdot" id="tabActive" hidden></i>' : '') + '</a>').join('') +
     '<button type="button" id="moreBtn" data-tab="more">' + ICON.more + '<span>More</span><i class="tdot" id="tabMore" hidden></i></button></nav>' +
-    '<div class="moresheet" id="more" hidden><div class="mback" data-more-close></div><div class="mpanel"><a href="#/unmatched">Unmatched emails <span class="badge" id="moreUnm" hidden></span></a><a href="#/templates">Templates</a><a href="#/settings">Settings</a><div class="mme">' + esc(me) + '</div><button class="btn ghost" id="signout2" type="button">Sign out</button></div></div>';
+    '<div class="moresheet" id="more" hidden><div class="mback" data-more-close></div><div class="mpanel"><a href="#/unmatched">Unmatched emails <span class="badge" id="moreUnm" hidden></span></a><a href="#/market">Market prices</a><a href="#/templates">Templates</a><a href="#/settings">Settings</a><div class="mme">' + esc(me) + '</div><button class="btn ghost" id="signout2" type="button">Sign out</button></div></div>';
   const out = async () => { await sb.auth.signOut(); showLogin(); };
   $('#signout').addEventListener('click', out); $('#signout2').addEventListener('click', out);
   const more = $('#more');
@@ -141,7 +141,7 @@ async function route() {
   const key = parts[0] || '';
   const navKey = key === 'lead' ? 'active' : key;
   $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === navKey));
-  $$('[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === navKey || (a.dataset.tab === 'more' && ['unmatched', 'templates', 'settings'].includes(navKey))));
+  $$('[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === navKey || (a.dataset.tab === 'more' && ['unmatched', 'market', 'templates', 'settings'].includes(navKey))));
   window.scrollTo(0, 0);
   const v = $('#view'); v.innerHTML = '<p class="muted">Loading…</p>';
   refreshNavCount();
@@ -151,6 +151,7 @@ async function route() {
     else if (key === 'leads') await viewLeads(v);
     else if (key === 'lead') await viewLead(v, parts[1]);
     else if (key === 'unmatched') await viewUnmatched(v);
+    else if (key === 'market') await viewMarket(v);
     else if (key === 'partners') await viewPartners(v);
     else if (key === 'templates') await viewTemplates(v);
     else if (key === 'settings') await viewSettings(v);
@@ -370,6 +371,7 @@ async function viewLead(v, id) {
     sb.from('quotes').select('*').eq('lead_id', id).order('created_at', { ascending: false })
   ]);
   const allA = acts.data || [], Q = quotes.data || [];
+  await loadMarket();
   const isPartnerAct = a => a.type === 'partner_request' || (a.type === 'email_in' && a.meta && a.meta.channel === 'partner');
   const A = allA.filter(a => !isPartnerAct(a)), PA = allA.filter(isPartnerAct);
   const newestIn = (allA.find(x => x.type === 'email_in') || {}).id;
@@ -391,7 +393,7 @@ async function viewLead(v, id) {
     '<div id="lf">' + leadForm(lead) + '</div><button class="btn pri" type="button" id="saveLead">Save details</button></div>' +
     '<div class="card"><h2>Quotes</h2>' + (Q.length ? '<table><thead><tr><th>Number</th><th>Total inc VAT</th><th>Valid until</th><th></th></tr></thead><tbody>' + Q.map(q => '<tr><td>' + esc(q.number) + '<br><span class="muted small">' + fmtDate(q.created_at) + (q.sent_at ? ' · sent ' + fmtDate(q.sent_at) : '') + '</span></td><td>' + gbp(q.total) + '</td><td>' + fmtDate(q.valid_until) + '</td><td style="white-space:nowrap"><button class="btn ghost sm" type="button" data-dl="' + q.id + '">PDF</button> <button class="btn ghost sm" type="button" data-sendq="' + q.id + '">Email</button></td></tr>').join('') + '</tbody></table>' : '<div class="empty">No quotes yet.</div>') + '</div>' +
     '</div>' +
-    '<div><div class="card"><h2>Timeline</h2><div class="field"><textarea id="noteText" placeholder="Add a note, e.g. phone call summary…" style="min-height:64px"></textarea></div><div class="tlbar"><button class="btn ghost sm" type="button" id="addNote">Add note</button><span class="grow"></span><button class="linkbtn" type="button" id="tlOpen">Expand all</button><button class="linkbtn" type="button" id="tlShut">Collapse all</button></div><div class="tl">' +
+    '<div>' + marketCard(lead) + '<div class="card"><h2>Timeline</h2><div class="field"><textarea id="noteText" placeholder="Add a note, e.g. phone call summary…" style="min-height:64px"></textarea></div><div class="tlbar"><button class="btn ghost sm" type="button" id="addNote">Add note</button><span class="grow"></span><button class="linkbtn" type="button" id="tlOpen">Expand all</button><button class="linkbtn" type="button" id="tlShut">Collapse all</button></div><div class="tl">' +
     (A.length ? A.map(a => tlItem(a, lead.unread && a.id === newestIn)).join('') : '<div class="empty">Nothing yet.</div>') +
     '</div></div>' +
     '<div class="card"><h2>Partners</h2>' + (reqs.length ? reqs.map(rq => partnerBlock(rq)).join('') : '<div class="empty">No price requests sent yet.</div>') + (PA.length ? '<h3 style="margin:14px 0 8px">Messages <span class="muted small">(' + PA.length + ')</span></h3><div class="plist">' + PA.map(a => tlItem(a, lead.unread && a.id === newestIn, pnames)).join('') + '</div>' : '') + '</div>' +
@@ -723,6 +725,66 @@ function templateForm(t) {
         closeModal(); route();
       });
     });
+}
+
+
+/* ---------- market prices (fed by the price watch) ---------- */
+let MARKET = null, marketAt = 0;
+async function loadMarket() {
+  if (MARKET && Date.now() - marketAt < 300000) return MARKET;
+  const r = await sb.from('market').select('updated_at,data').eq('id', 1).maybeSingle();
+  MARKET = r.data && r.data.data && r.data.data.own ? Object.assign({ updated: r.data.updated_at }, r.data.data) : null;
+  marketAt = Date.now();
+  return MARKET;
+}
+const STOP = new Set(['van', 'new', 'the', 'a', 'and', 'with', 'for', 'inc', 'vat', 'diesel', 'electric', 'petrol', 'panel', 'crew']);
+const mtok = t => String(t || '').toLowerCase().replace(/[^a-z0-9. ]+/g, ' ').split(/\s+/).filter(x => x && !STOP.has(x));
+function mscore(q, label) {
+  if (q.length < 2) return 0;
+  const set = new Set(mtok(label));
+  return q.filter(x => set.has(x)).length / q.length;
+}
+function matchMarket(text, mk) {
+  const q = mtok(text);
+  const own = mk.own.map(o => ({ o, sc: mscore(q, o.t) })).filter(x => x.sc >= 0.6).sort((a, b) => b.sc - a.sc)[0];
+  const specs = mk.specs.map(sp => ({ sp, sc: mscore(q, sp.l) })).filter(x => x.sc >= 0.6).sort((a, b) => b.sc - a.sc || b.sp.n - a.sp.n).slice(0, 3).map(x => x.sp);
+  return { own: own ? own.o : null, specs };
+}
+const ago = iso => { const h = Math.round((Date.now() - new Date(iso)) / 36e5); return h < 1 ? 'just now' : h < 48 ? h + 'h ago' : Math.round(h / 24) + ' days ago'; };
+function dealerLink(name, url) { return url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(name || 'listing') + ' ↗</a>' : esc(name || ''); }
+function marketLines(o) {
+  const diff = o.min != null ? o.p - o.min : null;
+  return '<div class="mk"><div class="mkh">' + esc(o.t) + '</div>' +
+    '<div class="mkg"><div><span class="muted small">Your price</span><b>' + gbp(o.p) + '</b></div><div><span class="muted small">Cheapest</span><b>' + gbp(o.min) + '</b></div><div><span class="muted small">Median</span><b>' + gbp(o.med) + '</b></div><div><span class="muted small">Rank</span><b>' + (o.rank ? o.rank + ' of ' + o.of : '–') + '</b></div></div>' +
+    '<div class="small muted">' + (diff != null ? (diff > 0 ? '<span class="err">£' + diff.toLocaleString('en-GB') + ' above</span>' : diff < 0 ? '<span class="ok">£' + (-diff).toLocaleString('en-GB') + ' below</span>' : 'level with') + ' the cheapest advertised (' + dealerLink(o.minD, o.minU) + ') · ' : '') + o.n + ' comparable from ' + o.sellers + ' sellers' + (o.isl ? ' · cheapest on the Island ' + gbp(o.isl) + ' (' + esc(o.islD) + ')' : '') + '</div></div>';
+}
+function specLines(sp) {
+  return '<div class="mk"><div class="mkh">' + esc(sp.l) + '</div>' +
+    '<div class="mkg"><div><span class="muted small">Cheapest</span><b>' + gbp(sp.min) + '</b></div><div><span class="muted small">Median</span><b>' + gbp(sp.med) + '</b></div><div><span class="muted small">Highest</span><b>' + gbp(sp.max) + '</b></div><div><span class="muted small">List at</span><b>' + gbp(sp.listAt) + '</b></div></div>' +
+    '<div class="small muted">' + sp.n + ' advertised by ' + sp.sellers + ' · cheapest ' + dealerLink(sp.minD, sp.minU) + (sp.neg === 'high' ? ' · <b>room to negotiate</b>' : '') + '</div></div>';
+}
+function marketCard(lead) {
+  if (!MARKET) return '';
+  const m = matchMarket(lead.vehicle_interest, MARKET);
+  const body = (m.own ? marketLines(m.own) : '') + (m.own ? '' : m.specs.map(specLines).join(''));
+  return '<div class="card"><h2>Market price</h2>' + (body || '<div class="empty" style="padding:10px">No close match for “' + esc(lead.vehicle_interest || 'this vehicle') + '” in the price watch. <a href="#/market">Search the market</a></div>') +
+    '<div class="small muted" style="margin-top:8px">Ex VAT, new and pre-registered · price watch updated ' + ago(MARKET.updated) + ' · <a href="#/market">Search market</a></div></div>';
+}
+async function viewMarket(v) {
+  const mk = await loadMarket();
+  if (!mk) { v.innerHTML = '<div class="top"><h1>Market prices</h1></div><div class="card"><div class="empty">No market data yet. It arrives after the next price watch run once it is connected (see README).</div></div>'; return; }
+  v.innerHTML = '<div class="top"><div><h1>Market prices</h1><span class="muted small">Ex VAT · updated ' + ago(mk.updated) + ' · list-at includes your £' + mk.buffer + ' buffer</span></div></div>' +
+    '<div class="row" style="margin-bottom:14px"><input id="mq" placeholder="Search make, model, trim… e.g. transit custom limited"></div>' +
+    '<div class="card"><h2>Your vans vs the market</h2><div id="mOwn"></div></div><div class="card"><h2>Every spec in the market</h2><div id="mSpec"></div></div>';
+  const draw = () => {
+    const q = mtok($('#mq', v).value);
+    const f = (label) => !q.length || q.every(x => mtok(label).includes(x) || String(label).toLowerCase().includes(x));
+    const own = mk.own.filter(o => f(o.t)), sp = mk.specs.filter(x => f(x.l));
+    $('#mOwn', v).innerHTML = own.length ? '<div class="tablewrap"><table><thead><tr><th>Van</th><th>You</th><th>Cheapest</th><th>Median</th><th>Rank</th></tr></thead><tbody>' + own.map(o => '<tr><td>' + esc(o.t) + '</td><td>' + gbp(o.p) + '</td><td>' + gbp(o.min) + '<br><span class="small muted">' + dealerLink(o.minD, o.minU) + '</span></td><td>' + gbp(o.med) + '</td><td>' + (o.rank ? o.rank + ' of ' + o.of : '–') + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="empty">No match.</div>';
+    $('#mSpec', v).innerHTML = sp.length ? '<div class="tablewrap"><table><thead><tr><th>Spec</th><th>Cheapest</th><th>Median</th><th>List at</th><th>Vans / sellers</th></tr></thead><tbody>' + sp.slice(0, 60).map(x => '<tr><td>' + esc(x.l) + '</td><td>' + gbp(x.min) + '<br><span class="small muted">' + dealerLink(x.minD, x.minU) + '</span></td><td>' + gbp(x.med) + '</td><td>' + gbp(x.listAt) + '</td><td>' + x.n + ' / ' + x.sellers + '</td></tr>').join('') + '</tbody></table></div>' + (sp.length > 60 ? '<div class="small muted" style="margin-top:8px">Showing 60 of ' + sp.length + ' - narrow the search.</div>' : '') : '<div class="empty">No match.</div>';
+    stackTables(v);
+  };
+  $('#mq', v).addEventListener('input', draw); draw();
 }
 
 /* ---------- settings ---------- */
